@@ -1,0 +1,286 @@
+#include "ops.h"
+#include <cmath>
+#include <vector>
+#include <algorithm>
+#include <stdexcept>
+
+Tensor linear(const Tensor& x, const Tensor& w){
+  size_t M = x.shape[0];
+  size_t K = x.shape[1];
+  size_t N = w.shape[0];
+
+  Tensor out;
+  out.shape = {M, N};
+  out.data.resize(M * N, 0.0f);
+
+  for(size_t m = 0; m<M; ++m){
+    for(size_t n = 0; n<N; ++n){
+      float sum = 0.0f;
+      for(size_t k = 0; k<K; ++k){
+        sum += x.data[m * K + k] * w.data[n * K + k];
+      }
+
+    out.data[m * N + n] = sum;
+    }
+  }
+  return out;
+
+}
+
+Tensor rms_norm(
+    const Tensor& x,
+    const Tensor& weight,
+    float eps
+) {
+    size_t dim = x.shape.back();
+    size_t rows = x.data.size() / dim;
+
+    Tensor out;
+    out.shape = x.shape;
+    out.data.resize(x.data.size());
+
+    for (size_t r = 0; r < rows; ++r) {
+        float mean_sq = 0.0f;
+
+        for (size_t d = 0; d < dim; ++d) {
+            float v = x.data[r * dim + d];
+            mean_sq += v * v;
+        }
+
+        mean_sq /= dim;
+        float scale = 1.0f / std::sqrt(mean_sq + eps);
+
+        for (size_t d = 0; d < dim; ++d) {
+            out.data[r * dim + d] =
+                x.data[r * dim + d] *
+                scale *
+                weight.data[d];
+        }
+    }
+
+    return out;
+}
+
+Tensor embedding(
+    const std::vector<int>& token_ids,
+    const Tensor& weight
+    ) {
+
+  size_t seq_len = token_ids.size();
+  size_t hidden = weight.shape[1];
+
+  Tensor out;
+  out.shape = {seq_len, hidden};
+  out.data.resize(seq_len * hidden);
+
+  for(size_t s = 0; s<seq_len; ++s){
+    int token = token_ids[s];
+
+    if(token<0 || (size_t)token>= weight.shape[0])
+      throw std::runtime_error("invalid token_id");
+
+    for(size_t d = 0; d<hidden; ++d){
+      out.data[s*hidden + d] = weight.data[token * hidden + d];
+    }
+  }
+  return out;
+}
+
+Tensor reshape_heads(
+    const Tensor& x,
+    size_t num_heads,
+    size_t head_dim
+) {
+    if (x.shape.size() != 2)
+        throw std::runtime_error("reshape_heads expects 2D tensor");
+
+    size_t seq_len = x.shape[0];
+
+    if (x.shape[1] != num_heads * head_dim)
+        throw std::runtime_error("Invalid head dimensions");
+
+    Tensor out = x;   // copy for now
+    out.shape = {seq_len, num_heads, head_dim};
+
+    return out;
+}
+
+Tensor apply_rope(const Tensor& x, float theta) {
+    if (x.shape.size() != 3)
+        throw std::runtime_error("RoPE expects [seq, heads, head_dim]");
+
+    size_t seq = x.shape[0];
+    size_t heads = x.shape[1];
+    size_t dim = x.shape[2];
+
+    if (dim % 2 != 0)
+        throw std::runtime_error("RoPE head_dim must be even");
+
+    Tensor out = x;
+
+    size_t half = dim / 2;
+
+    for (size_t s = 0; s < seq; ++s) {
+        for (size_t h = 0; h < heads; ++h) {
+
+            for (size_t i = 0; i < half; ++i) {
+
+                float freq =
+                    1.0f / std::pow(
+                        theta,
+                        (2.0f * i) / dim
+                    );
+
+                float angle = s * freq;
+
+                float c = std::cos(angle);
+                float sin = std::sin(angle);
+
+                size_t base = (s * heads + h) * dim;
+
+                float x1 = x.data[base + i];
+                float x2 = x.data[base + i + half];
+
+                out.data[base + i] =
+                    x1 * c - x2 * sin;
+
+                out.data[base + i + half] =
+                    x2 * c + x1 * sin;
+            }
+        }
+    }
+
+    return out;
+}
+
+// Attention QKV = softmax(QK).T * V
+
+Tensor causal_gqa_attention(
+    const Tensor& q,
+    const Tensor& k,
+    const Tensor& v
+) {
+
+  //q(size) = (seq, q_heads, dim)
+  //k(size) = (seq, kv_heads, dim)
+
+  size_t seq = q.shape[0];
+  size_t q_heads = q.shape[1];
+  size_t kv_heads = k.shape[1];
+  size_t dim = q.shape[2];
+
+  size_t groups = q_heads / kv_heads;
+
+  Tensor out;
+  out.shape = {seq, q_heads, dim};
+  out.data.resize(seq * q_heads * dim, 0.0f);
+
+  float scale = 1.0f / std::sqrt(static_cast<float>(dim));
+
+  for(size_t i=0; i<seq; ++i){
+    for(size_t h = 0; h<q_heads; ++h){
+
+      size_t kv_h = h / groups;
+
+      std::vector<float> scores(i+1);
+
+      // QK^T
+      for(size_t j=0; j<=i; ++j){
+        float score = 0.0f;
+
+        for(size_t d=0; d<dim; ++d){
+          size_t q_idx = (i * q_heads + h) * dim + d;
+          size_t k_idx = (j * kv_heads + kv_h) * dim + d;
+
+          score += q.data[q_idx] * k.data[k_idx];
+        }
+        scores[j] = scale * score;
+      }
+
+      //stable softmax
+      float max_score = *std::max_element(scores.begin(), scores.end());
+
+      float sum = 0.0f;
+
+      for(float& s: scores){
+        s = std::exp(s-max_score);
+        sum += s;
+      }
+
+      for(float& s: scores)
+        s /= sum;
+
+      for(size_t d = 0; d<dim; ++d){
+        float value = 0.0f;
+
+        for(size_t j=0; j<=i; ++j) {
+          size_t v_idx = (j * kv_heads + kv_h) * dim + d;
+
+          value += scores[j] * v.data[v_idx];
+        }
+
+        size_t out_idx = (i * q_heads + h) * dim + d;
+
+        out.data[out_idx] = value;
+      }
+    }
+  }
+
+  return out;
+}
+
+Tensor merge_heads(const Tensor& x) {
+  if (x.shape.size() != 3)
+    throw std::runtime_error("merge_heads expects [seq, heads, dim]");
+
+  size_t seq = x.shape[0];
+  size_t heads = x.shape[1];
+  size_t dim = x.shape[2];
+
+  Tensor out = x;
+  out.shape = {seq, heads * dim};
+  return out;
+}
+
+Tensor add(const Tensor& a, const Tensor& b){
+  if(a.shape != b.shape)
+    throw std::runtime_error("add: shape mismatch");
+
+  Tensor out;
+  out.shape = a.shape;
+  out.data.resize(a.data.size());
+
+  for(size_t i=0; i<a.data.size(); ++i)
+    out.data[i] = a.data[i] + b.data[i];
+
+  return out;
+}
+
+
+
+Tensor silu(const Tensor& x) {
+    Tensor out;
+    out.shape = x.shape;
+    out.data.resize(x.data.size());
+
+    for (size_t i = 0; i < x.data.size(); ++i) {
+        float v = x.data[i];
+        out.data[i] = v / (1.0f + std::exp(-v));
+    }
+
+    return out;
+}
+
+Tensor multiply(const Tensor& a, const Tensor& b) {
+    if (a.shape != b.shape)
+        throw std::runtime_error("multiply: shape mismatch");
+
+    Tensor out;
+    out.shape = a.shape;
+    out.data.resize(a.data.size());
+
+    for (size_t i = 0; i < a.data.size(); ++i)
+        out.data[i] = a.data[i] * b.data[i];
+
+    return out;
+}

@@ -1,0 +1,40 @@
+#pragma once
+#include "tensor.h"
+
+Tensor linear(const Tensor& x, const Tensor& weights);
+
+Tensor rms_norm(
+    const Tensor& x,
+    const Tensor& weights,
+    float eps
+    );
+
+Tensor embedding(
+    const std::vector<int>& token_ids,
+    const Tensor& weight
+    );
+Tensor reshape_heads(
+    const Tensor& x,
+    size_t num_heads,
+    size_t head_dim
+);
+
+Tensor apply_rope(
+    const Tensor& x,
+    float theta
+);
+
+Tensor causal_gqa_attention(
+    const Tensor& q,
+    const Tensor& k,
+    const Tensor& v
+);
+
+Tensor merge_heads(const Tensor& x);
+
+Tensor add(const Tensor& a, const Tensor& b);
+
+Tensor silu(const Tensor& x);
+
+Tensor multiply(const Tensor& a, const Tensor& b);
+
