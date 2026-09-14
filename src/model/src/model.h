@@ -1,7 +1,7 @@
 #pragma once
 #include "tensor.h"
 #include "config.h"
-
+#include "../../kv/kv_cache.h"
 #include <vector>
 
 struct Qwen3LayerWeights {
@@ -32,8 +32,15 @@ struct Qwen3Weights {
 class Qwen3Model {
   public:
     explicit Qwen3Model(Qwen3Weights weights);
+
     Tensor forward(const std::vector<int>& token_ids);
 
+    std::vector<KVCache> kv_cache;
+
+    Tensor prefill(const std::vector<int>& token_ids);
+    Tensor decode(int token_id);
+
+    void clear_kv_cache();
   private:
     Qwen3Weights weights_;
 };

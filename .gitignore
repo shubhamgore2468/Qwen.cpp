@@ -14,6 +14,10 @@ wheels/
 
 # Exported model weights (large binary files)
 weights/
+tokenizer.json
 
-# Compiled test binary
+# Compiled test binaries
 src/model/qwen_test
+src/model/bench_test
+src/model/bench_kv_test
+qwen

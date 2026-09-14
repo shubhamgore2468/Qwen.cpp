@@ -1,4 +1,4 @@
-from transformers import AutoModelForCausalLM
+from transformers import AutoModelForCausalLM, AutoTokenizer
 import torch
 import os
 import json
@@ -34,3 +34,8 @@ with open(os.path.join(OUT, "metadata.json"), "w") as f:
     json.dump(metadata, f, indent=2)
 
 print("exported", len(state), "tensors")
+
+tokenizer = AutoTokenizer.from_pretrained(MODEL)
+tokenizer.save_pretrained("tokenizer")
+
+print("Tokenizer exported")

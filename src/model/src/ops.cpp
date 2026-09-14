@@ -1,4 +1,5 @@
 #include "ops.h"
+#include <cassert>
 #include <cmath>
 #include <vector>
 #include <algorithm>
@@ -105,7 +106,7 @@ Tensor reshape_heads(
     return out;
 }
 
-Tensor apply_rope(const Tensor& x, float theta) {
+Tensor apply_rope(const Tensor& x, float theta, size_t start_pos) {
     if (x.shape.size() != 3)
         throw std::runtime_error("RoPE expects [seq, heads, head_dim]");
 
@@ -121,6 +122,7 @@ Tensor apply_rope(const Tensor& x, float theta) {
     size_t half = dim / 2;
 
     for (size_t s = 0; s < seq; ++s) {
+
         for (size_t h = 0; h < heads; ++h) {
 
             for (size_t i = 0; i < half; ++i) {
@@ -131,7 +133,7 @@ Tensor apply_rope(const Tensor& x, float theta) {
                         (2.0f * i) / dim
                     );
 
-                float angle = s * freq;
+                float angle = (start_pos + s) * freq;
 
                 float c = std::cos(angle);
                 float sin = std::sin(angle);
@@ -163,29 +165,46 @@ Tensor causal_gqa_attention(
 
   //q(size) = (seq, q_heads, dim)
   //k(size) = (seq, kv_heads, dim)
+  size_t q_len = q.shape[0];
+  size_t kv_len = k.shape[0];
 
-  size_t seq = q.shape[0];
   size_t q_heads = q.shape[1];
   size_t kv_heads = k.shape[1];
   size_t dim = q.shape[2];
 
   size_t groups = q_heads / kv_heads;
 
+  size_t prefix_len = kv_len - q_len;
+
   Tensor out;
-  out.shape = {seq, q_heads, dim};
-  out.data.resize(seq * q_heads * dim, 0.0f);
+  out.shape = {q_len, q_heads, dim};
+  out.data.resize(q_len * q_heads * dim, 0.0f);
 
   float scale = 1.0f / std::sqrt(static_cast<float>(dim));
 
-  for(size_t i=0; i<seq; ++i){
+  
+  assert(k.shape[0] == v.shape[0]);
+  assert(k.shape[1] == v.shape[1]);
+  assert(k.shape[2] == v.shape[2]);
+
+  assert(kv_len >= q_len);
+  assert(q_heads % kv_heads == 0);
+
+
+  for(size_t i=0; i<q_len; ++i){
+
     for(size_t h = 0; h<q_heads; ++h){
 
       size_t kv_h = h / groups;
 
-      std::vector<float> scores(i+1);
+      size_t absolute_q_pos = prefix_len + i;
+
+      size_t attend_len = absolute_q_pos + 1;
+
+      std::vector<float> scores(attend_len);
 
       // QK^T
-      for(size_t j=0; j<=i; ++j){
+      for(size_t j=0; j < attend_len; ++j){
         float score = 0.0f;
 
         for(size_t d=0; d<dim; ++d){
@@ -213,7 +232,7 @@ Tensor causal_gqa_attention(
       for(size_t d = 0; d<dim; ++d){
         float value = 0.0f;
 
-        for(size_t j=0; j<=i; ++j) {
+        for(size_t j=0; j < attend_len; ++j) {
           size_t v_idx = (j * kv_heads + kv_h) * dim + d;
 
           value += scores[j] * v.data[v_idx];

@@ -21,7 +21,8 @@ Tensor reshape_heads(
 
 Tensor apply_rope(
     const Tensor& x,
-    float theta
+    float theta,
+    size_t start_pos = 0
 );
 
 Tensor causal_gqa_attention(

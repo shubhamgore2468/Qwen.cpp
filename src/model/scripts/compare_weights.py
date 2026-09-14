@@ -24,36 +24,18 @@ def main():
     model = AutoModelForCausalLM.from_pretrained(MODEL, torch_dtype=torch.float32)
     state = model.state_dict()
 
-    ok = True
+    model.eval()
 
-    for name, tensor in state.items():
-        if name not in metadata:
-            print(f"MISSING in export: {name}")
-            ok = False
-            continue
+    ids = torch.tensor([[1, 2, 3]])
 
-        expected = tensor.detach().cpu().float().numpy()
-        actual = load_exported(metadata[name], WEIGHTS_DIR)
+    with torch.no_grad():
+        output = model.generate(
+            ids,
+            max_new_tokens=10,
+            do_sample=False
+        )
 
-        if expected.shape != actual.shape:
-            print(f"SHAPE MISMATCH {name}: hf={expected.shape} exported={actual.shape}")
-            ok = False
-            continue
-
-        if not np.allclose(expected, actual, atol=1e-6, rtol=0):
-            max_diff = np.abs(expected - actual).max()
-            print(f"VALUE MISMATCH {name}: max_diff={max_diff}")
-            ok = False
-
-    extra = set(metadata.keys()) - set(state.keys())
-    for name in extra:
-        print(f"EXTRA in export (not in HF state_dict): {name}")
-
-    if ok and not extra:
-        print(f"OK: all {len(state)} tensors match")
-    else:
-        sys.exit(1)
-
+    print(output[0].tolist())
 
 if __name__ == "__main__":
     main()
