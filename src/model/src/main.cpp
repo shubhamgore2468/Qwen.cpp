@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include "../../engine/sequence.h"
 
 int argmax_last_token(const Tensor& logits) {
   size_t seq_len = logits.shape[0];
@@ -29,33 +30,25 @@ int argmax_last_token(const Tensor& logits) {
 
 std::vector<int> generate(
     Qwen3Model& model,
-    std::vector<int> ids,
-    int max_new_tokens
+    Sequence& seq
 ) {
-    std::vector<int> tokens = ids;
 
-    if (max_new_tokens <= 0)
-        return tokens;
+    sequence.set_status(SequenceStatus::RUNNING);
+    Tensor logits = mode.prefill(seq.tokens());
 
-    // PREFILL: process entire prompt once
-    Tensor logits = model.prefill(ids);
+    int next_token = argmax_last_token(logits);
+    seq.append_token(next_token);
 
-    for (int step = 0; step < max_new_tokens; ++step) {
+    while(!seq.is_finished) {
+      Tensor logits = model.decode(
+          seq.last_token()
+      );
+      int next_token = argmax_last_token(logits);
 
-        // Predict next token
-        int next = argmax_last_token(logits);
-
-        tokens.push_back(next);
-
-        // No need to decode after final generated token
-        if (step == max_new_tokens - 1)
-            break;
-
-        // DECODE: process ONLY the new token
-        logits = model.decode(next);
+      seq.append_token(next_token);
     }
 
-    return tokens;
+    return seq.tokens();
 }
 
 float max_logit_diff(
