@@ -101,3 +101,52 @@ const KVBlock& BlockManager::get_block(size_t id) const {
 
     return blocks_[id];
 }
+
+void BlockManager::allocate_sequence(Sequence& seq) {
+
+  size_t num_blocks_needed =  (seq.length() + block_size_ - 1) / block_size_;
+
+  for(size_t i=0; i<num_blocks_needed; ++i) {
+    size_t block_id = allocate_block();
+
+    seq.block_table().push_back(block_id);
+  }
+
+  //mark used used_tokens
+  
+  for(size_t pos = 0; pos<seq.length(); ++pos) {
+    size_t logical_block = pos / block_size_;
+
+    size_t phy_block = seq.block_table()[logical_block];
+
+    blocks_[phy_block].used_tokens++;
+  }
+}
+
+void BlockManager::append_slot(Sequence& seq) {
+  size_t position = seq.length();
+
+  size_t logical_block = position / block_size_;
+  size_t slot = position % block_size_;
+
+  if(logical_block >= seq.block_table().size()) {
+    size_t block_id = allocate_block();
+
+    seq.block_table().push_back(block_id);
+  }
+  
+  size_t phy_block = seq.block_table()[logical_block];
+
+  blocks_[phy_block].used_tokens++;
+
+  (void)slot;
+
+}
+
+void BlockManager::free_sequence(Sequence& seq) {
+    for (size_t block_id : seq.block_table()) {
+        decref(block_id);
+    }
+
+    seq.block_table().clear();
+}

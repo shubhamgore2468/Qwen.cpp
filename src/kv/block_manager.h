@@ -1,5 +1,6 @@
 #pragma once
 #include "block.h"
+#include "sequence.h"
 #include <cstddef>
 #include<vector>
 
@@ -23,6 +24,10 @@ class BlockManager {
 
     KVBlock& get_block(size_t block_id);
     const KVBlock& get_block(size_t block_id) const;
+
+    void allocate_sequence(Sequence& seq);
+    void append_slot(Sequence& seq);
+    void free_sequence(Sequence& seq);
 
   private:
 

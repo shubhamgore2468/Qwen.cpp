@@ -6,13 +6,15 @@
 Sequence::Sequence(
     uint64_t id,
     std::vector<int> prompt_tokens,
-    size_t max_new_tokens
+    size_t max_new_tokens,
+    int eos_token_id
 )
     : id_(id),
       tokens_(std::move(prompt_tokens)),
       prompt_length_(tokens_.size()),
       max_new_tokens_(max_new_tokens),
-      status_(SequenceStatus::WAITING)
+      status_(SequenceStatus::WAITING),
+      eos_token_id_(eos_token_id)
 {
     if (tokens_.empty()) {
         throw std::runtime_error(
@@ -51,8 +53,15 @@ const std::vector<int>& Sequence::tokens() const {
 void Sequence::append_token(int token) {
     tokens_.push_back(token);
 
+    if (token == eos_token_id_) {
+      status_ = SequenceStatus::FINISHED;
+      stop_reason_ = StopReason::EOS;
+      return;
+    }
+
     if (num_generated_tokens() >= max_new_tokens_) {
         status_ = SequenceStatus::FINISHED;
+        stop_reason_ = StopReason::MAX_TOKENS;
     }
 }
 
@@ -66,6 +75,10 @@ void Sequence::set_status(SequenceStatus status) {
 
 bool Sequence::is_finished() const {
     return status_ == SequenceStatus::FINISHED;
+}
+
+StopReason Sequence::stop_reason() const {
+    return stop_reason_;
 }
 
 const std::vector<size_t>& Sequence::block_table() const {

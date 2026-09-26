@@ -9,11 +9,20 @@ enum class SequenceStatus {
   FINISHED
 };
 
+enum class StopReason {
+  NONE,
+  EOS,
+  MAX_TOKENS,
+  ABORTED
+};
+
 class Sequence {
   public:
-    Sequence(uint64_t id,
+    Sequence(
+        uint64_t id,
         std::vector<int> prompt_tokens,
-        size_t max_new_tokens
+        size_t max_new_tokens,
+        int eos_token_id
     );
 
     uint64_t id() const;
@@ -34,6 +43,8 @@ class Sequence {
 
     bool is_finished() const;
 
+    StopReason stop_reason() const;
+
     const std::vector<size_t>& block_table() const;
 
     std::vector<size_t>& block_table();
@@ -47,5 +58,8 @@ class Sequence {
     SequenceStatus status_;
 
     std::vector<size_t> block_table_;
+
+    int eos_token_id_;
+    StopReason stop_reason_ = StopReason::NONE;
 };
 

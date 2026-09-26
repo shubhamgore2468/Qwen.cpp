@@ -33,19 +33,18 @@ std::vector<int> generate(
     Sequence& seq
 ) {
 
-    sequence.set_status(SequenceStatus::RUNNING);
-    Tensor logits = mode.prefill(seq.tokens());
+    seq.set_status(SequenceStatus::RUNNING);
+    Tensor logits = model.prefill(seq.tokens());
 
-    int next_token = argmax_last_token(logits);
-    seq.append_token(next_token);
+       
+    while(!seq.is_finished()){
+      int64_t next = argmax_last_token(logits);
 
-    while(!seq.is_finished) {
-      Tensor logits = model.decode(
-          seq.last_token()
-      );
-      int next_token = argmax_last_token(logits);
+      seq.append_token(next);
 
-      seq.append_token(next_token);
+      if(seq.is_finished()) break;
+
+      logits = model.decode(seq.last_token());
     }
 
     return seq.tokens();
@@ -142,9 +141,13 @@ int main() {
     std::vector<int> prompt_ids = tokenizer.encode(prompt);
 
     test_kv_cache(model, prompt_ids);
+
+    const int EOS_TOKEN_ID = 151645;
+    Sequence seq(0, prompt_ids, 20, EOS_TOKEN_ID);
+
     std::cout<<"Generating";
 
-    std::vector<int> output_ids = generate(model, prompt_ids, 20);
+    std::vector<int> output_ids = generate(model, seq);
 
     std::vector<int> generated(output_ids.begin() + prompt_ids.size(), output_ids.end());
 
