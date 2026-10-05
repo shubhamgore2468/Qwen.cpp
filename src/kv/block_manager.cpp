@@ -6,6 +6,8 @@ BlockManager::BlockManager(
     size_t num_blocks,
     size_t block_size
   ) : block_size_(block_size) {
+  if (block_size_ == 0)
+    throw std::runtime_error("BlockManager: block size must be non-zero");
   
   blocks_.resize(num_blocks);
 
@@ -44,6 +46,12 @@ void BlockManager::free_block(size_t block_id) {
 
   KVBlock& block = blocks_[block_id];
 
+  if (block.ref_count > 1)
+    throw std::runtime_error("BlockManager: block is still shared");
+  if (block.ref_count == 0)
+    throw std::runtime_error("BlockManager: block is already free");
+
+  block.ref_count = 0;
   block.used_tokens = 0;
 
   free_blocks_.push_back(block_id);
@@ -69,11 +77,12 @@ void BlockManager::decref(size_t block_id) {
     throw std::runtime_error( "BlockManager: refcout already zero");
   }
 
-  --block.ref_count;
-
-  if(block.ref_count == 0){
+  if (block.ref_count == 1) {
     free_block(block_id);
+    return;
   }
+
+  --block.ref_count;
 }
 
 size_t BlockManager::free_block_count() const {
@@ -104,7 +113,13 @@ const KVBlock& BlockManager::get_block(size_t id) const {
 
 void BlockManager::allocate_sequence(Sequence& seq) {
 
+  if (!seq.block_table().empty())
+    throw std::runtime_error("BlockManager: sequence already has blocks");
+
   size_t num_blocks_needed =  (seq.length() + block_size_ - 1) / block_size_;
+
+  if (num_blocks_needed > free_blocks_.size())
+    throw std::runtime_error("BlockManager: insufficient free KV blocks");
 
   for(size_t i=0; i<num_blocks_needed; ++i) {
     size_t block_id = allocate_block();
@@ -124,7 +139,10 @@ void BlockManager::allocate_sequence(Sequence& seq) {
 }
 
 void BlockManager::append_slot(Sequence& seq) {
-  size_t position = seq.length();
+  if (seq.length() == 0)
+    throw std::runtime_error("BlockManager: cannot append slot to empty sequence");
+
+  size_t position = seq.length()-1;
 
   size_t logical_block = position / block_size_;
   size_t slot = position % block_size_;

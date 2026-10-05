@@ -1,7 +1,9 @@
 #pragma once
 #include "tensor.h"
 #include "config.h"
-#include "../../kv/kv_cache.h"
+#include "../../kv/paged_kv_cache.h"
+#include "../../kv/block_manager.h"
+#include "../../engine/sequence.h"
 #include <vector>
 
 struct Qwen3LayerWeights {
@@ -33,14 +35,25 @@ class Qwen3Model {
   public:
     explicit Qwen3Model(Qwen3Weights weights);
 
-    Tensor forward(const std::vector<int>& token_ids);
+    Tensor forward(
+        const std::vector<int>& token_ids,
+        Sequence& seq,
+        BlockManager& blocks,
+        PagedKVCache& cache,
+        bool is_prefill
+        );
 
-    std::vector<KVCache> kv_cache;
+    Tensor prefill(
+        Sequence& seq,
+        BlockManager& blocks,
+        PagedKVCache& cache
+    );
+    Tensor decode(
+      Sequence& seq,
+      BlockManager& blocks,
+      PagedKVCache& cache
+    );
 
-    Tensor prefill(const std::vector<int>& token_ids);
-    Tensor decode(int token_id);
-
-    void clear_kv_cache();
   private:
     Qwen3Weights weights_;
 };

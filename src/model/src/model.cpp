@@ -1,102 +1,108 @@
 #include "model.h"
 #include "ops.h"
+#include "../../kv/paged_kv_cache.h"
+#include "../../kv/block_manager.h"
+#include "../../engine/sequence.h"
 
 #include <utility>
 #include <stdexcept>
 
 Qwen3Model::Qwen3Model(Qwen3Weights weights)
-  : weights_(std::move(weights)) {
-
-    kv_cache.resize(QwenConfig::num_layers);
-
-  }
+  : weights_(std::move(weights)) {}
 
 Tensor Qwen3Model::prefill(
-    const std::vector<int>& token_ids
+     Sequence& seq,
+     BlockManager& blocks,
+     PagedKVCache& cache
   ) {
 
-  clear_kv_cache();
+  blocks.allocate_sequence(seq);
 
-  return forward(token_ids);
+  return forward(
+      seq.tokens(),
+      seq,
+      blocks,
+      cache,
+      true
+      );
 }
 
-Tensor Qwen3Model::decode(int token_id) {
-  return forward({token_id});
+Tensor Qwen3Model::decode(
+    Sequence& seq,
+    BlockManager& blocks,
+    PagedKVCache& cache
+
+    ) {
+
+  blocks.append_slot(seq);
+
+  return forward(
+      {seq.last_token()},
+      seq,
+      blocks,
+      cache,
+      false
+      );
 }
 
 Tensor Qwen3Model::forward(
-  const std::vector<int>& token_ids
-) {
-  Tensor x = embedding(token_ids, weights_.token_embeddings);
-
-  if(weights_.layers.size() != QwenConfig::num_layers){
-    throw std::runtime_error("model has no transformer layers");
+    const std::vector<int>& token_ids,
+    Sequence& seq,
+    BlockManager& blocks,
+    PagedKVCache& cache,
+    bool is_prefill)
+{
+  if (weights_.layers.size() != QwenConfig::num_layers) {
+    throw std::runtime_error("layer count mismatch: weights vs QwenConfig");
   }
 
-  for(size_t layer_idx = 0; layer_idx < weights_.layers.size(); ++layer_idx ){
+  const size_t block_size = blocks.block_size();
+  const size_t start_pos  = is_prefill ? 0 : seq.length() - 1;
+  const auto&  block_table = seq.block_table();
 
+  Tensor x = embedding(token_ids, weights_.token_embeddings);   // [T, H]
+
+  for (size_t layer_idx = 0; layer_idx < weights_.layers.size(); ++layer_idx) {
     const auto& layer = weights_.layers[layer_idx];
 
-    KVCache& cache = kv_cache[layer_idx];
-    
-    size_t start_pos = cache.seq_len();
+    // ---------- Attention block ----------
+    Tensor h = rms_norm(x, layer.input_norm, QwenConfig::rms_eps);
 
-   // ATTENTION
-    Tensor norm_x = rms_norm(x, layer.input_norm, QwenConfig::rms_eps);
- 
-    Tensor q = linear(norm_x, layer.q_proj);
-    Tensor k = linear(norm_x, layer.k_proj);
-    Tensor v = linear(norm_x, layer.v_proj);
+    Tensor q = linear(h, layer.q_proj);
+    Tensor k = linear(h, layer.k_proj);
+    Tensor v = linear(h, layer.v_proj);
 
-    q = reshape_heads(q, QwenConfig::num_heads, QwenConfig::head_dim);
+    q = reshape_heads(q, QwenConfig::num_heads,    QwenConfig::head_dim);
     k = reshape_heads(k, QwenConfig::num_kv_heads, QwenConfig::head_dim);
     v = reshape_heads(v, QwenConfig::num_kv_heads, QwenConfig::head_dim);
 
+    // Qwen3 QK-norm, then positional rotation (Q and K only)
     q = rms_norm(q, layer.q_norm, QwenConfig::rms_eps);
     k = rms_norm(k, layer.k_norm, QwenConfig::rms_eps);
-
     q = apply_rope(q, QwenConfig::rope_theta, start_pos);
     k = apply_rope(k, QwenConfig::rope_theta, start_pos);
 
-    cache.append(k, v);
+    // Save new K/V into the paged cache BEFORE attending
+    for (size_t i = 0; i < token_ids.size(); ++i) {
+      const size_t pos            = start_pos + i;
+      const size_t physical_block = block_table[pos / block_size];
+      const size_t slot           = pos % block_size;
+      cache.write_token(layer_idx, physical_block, slot, k, v, i);
+    }
 
-    Tensor attn = causal_gqa_attention(q, cache.k, cache.v);
-
+    Tensor attn = paged_gqa_attn(q, cache, seq, layer_idx, start_pos);
     attn = merge_heads(attn);
     attn = linear(attn, layer.o_proj);
+    x = add(x, attn);                                   // residual
 
-    x = add(x, attn);
-
-    // MLP
-    Tensor mlp_norm = rms_norm(
-      x,
-      layer.post_attn_norm,
-      QwenConfig::rms_eps
-    );
-
-    Tensor gate = linear(mlp_norm, layer.gate_proj);
-    Tensor up   = linear(mlp_norm, layer.up_proj);
-
-    gate = silu(gate);
-
-    Tensor mlp = multiply(gate, up);
-
-    mlp = linear(mlp, layer.down_proj);
-
-    x = add(x, mlp);
-
+    // ---------- MLP block (SwiGLU) ----------
+    Tensor m    = rms_norm(x, layer.post_attn_norm, QwenConfig::rms_eps);
+    Tensor gate = silu(linear(m, layer.gate_proj));
+    Tensor up   = linear(m, layer.up_proj);
+    Tensor mlp  = linear(multiply(gate, up), layer.down_proj);
+    x = add(x, mlp);                                    // residual
   }
 
   x = rms_norm(x, weights_.final_norm, QwenConfig::rms_eps);
-
-  Tensor logits = linear(x, weights_.token_embeddings);
-
-
-  return logits;
-}
-
-void Qwen3Model::clear_kv_cache() {
-  for(auto& cache: kv_cache) {
-    cache.clear();
-  }
+  return linear(x, weights_.token_embeddings);          // [T, vocab] (tied embeddings)
 }

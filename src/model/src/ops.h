@@ -1,5 +1,7 @@
 #pragma once
 #include "tensor.h"
+#include "../../kv/paged_kv_cache.h"
+#include "../../engine/sequence.h"
 
 Tensor linear(const Tensor& x, const Tensor& weights);
 
@@ -39,3 +41,10 @@ Tensor silu(const Tensor& x);
 
 Tensor multiply(const Tensor& a, const Tensor& b);
 
+Tensor paged_gqa_attn(
+    const Tensor& q,
+    const PagedKVCache& cache,
+    const Sequence& seq,
+    size_t layer_idx,
+    size_t start_pos
+);

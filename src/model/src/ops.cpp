@@ -303,3 +303,86 @@ Tensor multiply(const Tensor& a, const Tensor& b) {
 
     return out;
 }
+
+Tensor paged_gqa_attn(
+    const Tensor& q,
+    const PagedKVCache& cache,
+    const Sequence& seq,
+    size_t layer_idx,
+    size_t start_pos
+  ) {
+
+  if (q.shape.size() != 3)
+    throw std::runtime_error("paged_gqa_attn expects q=[T,H,D]");
+  const size_t q_len = q.shape[0];
+  const size_t q_heads = q.shape[1];
+  const size_t head_dim = q.shape[2];
+  const size_t kv_heads = cache.num_kv_heads();
+  const size_t  blk_size = cache.block();
+  if (q_heads == 0 || kv_heads == 0 || q_heads % kv_heads != 0)
+    throw std::runtime_error("invalid GQA head dimensions");
+  if (head_dim != cache.head_dim())
+    throw std::runtime_error("paged_gqa_attn head dimension mismatch");
+  if (start_pos + q_len > seq.length())
+    throw std::runtime_error("paged_gqa_attn query range exceeds sequence");
+  const size_t group = q_heads / kv_heads;
+  const float scale = 1.0f / std::sqrt(static_cast<float>(head_dim));
+  const auto& blk_table = seq.block_table();
+
+  Tensor out;
+  out.shape = {q_len, q_heads, head_dim};
+  out.data.assign(q_len * q_heads * head_dim, 0.0f);
+
+  std::vector<float> scores;
+
+  for(size_t query_idx = 0; query_idx<q_len; ++query_idx) {
+
+    const size_t attend_len = start_pos + query_idx + 1;
+    scores.resize(attend_len);
+
+    for(size_t kv_head = 0; kv_head<kv_heads; ++kv_head) {
+
+      for(size_t group_idx = 0; group_idx<group; ++group_idx) {
+
+        const size_t q_head = kv_head * group + group_idx;
+
+        const float* q_vec = &q.data[(query_idx * q_heads + q_head) * head_dim ];
+
+        float max_score = -INFINITY;
+
+        for(size_t pos = 0; pos<attend_len; ++pos) {
+            const float* k_vec = cache.k_ptr(layer_idx, blk_table[pos / blk_size], pos % blk_size, kv_head);
+
+            float sum = 0.0f;
+
+            for(size_t i = 0; i<head_dim; ++i) sum += q_vec[i] * k_vec[i];
+
+            scores[pos] = sum * scale;
+            max_score = std::max(max_score, scores[pos]);
+        }
+
+        float exp_sum = 0.0f;
+        for( size_t pos = 0; pos < attend_len; ++pos) {
+          scores[pos] = std::exp(scores[pos] - max_score);
+          exp_sum += scores[pos];
+        }
+
+        float* out_vec = &out.data[(query_idx * q_heads + q_head) * head_dim ];
+
+        for(size_t pos = 0; pos < attend_len; ++pos) {
+          const float weight = scores[pos] / exp_sum;
+          const float* v_vec = cache.v_ptr(layer_idx, blk_table[pos / blk_size], pos % blk_size, kv_head);
+
+          for (size_t i=0; i<head_dim; ++i) out_vec[i] += weight * v_vec[i];
+        }
+
+
+      }
+
+    }
+
+  }
+
+  return out;
+
+}
