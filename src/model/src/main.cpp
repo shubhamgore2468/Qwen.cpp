@@ -8,6 +8,7 @@
 #include "../../engine/sequence.h"
 #include "../../kv/block_manager.h"
 #include "../../kv/paged_kv_cache.h"
+#include "../../engine/scheduler.h"
 
 int argmax_last_token(const Tensor& logits) {
   size_t seq_len = logits.shape[0];
@@ -56,124 +57,42 @@ std::vector<int> generate(
     return seq.tokens();
 }
 
-float max_logit_diff(
-    const Tensor& a,
-    const Tensor& b
-) {
-    size_t vocab = a.shape[1];
-
-    // Compare last timestep of each
-    size_t a_offset = (a.shape[0] - 1) * vocab;
-    size_t b_offset = (b.shape[0] - 1) * vocab;
-
-    float max_diff = 0.0f;
-
-    for(size_t i = 0; i < vocab; ++i) {
-        float diff = std::abs(
-            a.data[a_offset + i] -
-            b.data[b_offset + i]
-        );
-
-        max_diff = std::max(max_diff, diff);
-    }
-
-    return max_diff;
-}
-
-void test_kv_cache(
+void run_engine(
     Qwen3Model& model,
-    const std::vector<int>& prompt,
-    int eos_id
+    Scheduler& scheduler,
+    BlockManager& blocks,
+    PagedKVCache& cache
 ) {
-    constexpr size_t NUM_BLOCKS = 128;
-    constexpr size_t BLOCK_SIZE = 16;
+    auto free_finished = [&]() {
+        for (Sequence* seq : scheduler.take_finished()) {
+            blocks.free_sequence(*seq);
+        }
+    };
 
-    BlockManager cached_blocks(NUM_BLOCKS, BLOCK_SIZE);
+    while (scheduler.has_work()) {
+        // Advance existing requests.
+        for (Sequence* seq : scheduler.schedule_decode()) {
+            Tensor logits = model.decode(*seq, blocks, cache);
+            seq->append_token(argmax_last_token(logits));
+        }
 
-    PagedKVCache cached_cache(
-        QwenConfig::num_layers,
-        NUM_BLOCKS,
-        BLOCK_SIZE,
-        QwenConfig::num_kv_heads,
-        QwenConfig::head_dim
-    );
+        // Make completed requests' blocks available for new requests.
+        free_finished();
 
-    Sequence cached_seq(
-        1,
-        prompt,
-        10,
-        eos_id
-    );
+        // Start a new request.
+        for (Sequence* seq : scheduler.schedule_prefill()) {
+            Tensor logits = model.prefill(*seq, blocks, cache);
+            seq->append_token(argmax_last_token(logits));
+        }
 
-    cached_seq.set_status(SequenceStatus::RUNNING);
-
-    Tensor logits =
-        model.prefill(
-            cached_seq,
-            cached_blocks,
-            cached_cache
-        );
-
-    for (int step = 0; step < 5; ++step) {
-        int next = argmax_last_token(logits);
-
-        cached_seq.append_token(next);
-
-        if (cached_seq.is_finished())
-            break;
-
-        // Paged cached decode
-        Tensor cached_logits =
-            model.decode(
-                cached_seq,
-                cached_blocks,
-                cached_cache
-            );
-
-        // Full recomputation reference
-        BlockManager full_blocks(NUM_BLOCKS, BLOCK_SIZE);
-
-        PagedKVCache full_cache(
-            QwenConfig::num_layers,
-            NUM_BLOCKS,
-            BLOCK_SIZE,
-            QwenConfig::num_kv_heads,
-            QwenConfig::head_dim
-        );
-
-        Sequence full_seq(
-            2,
-            cached_seq.tokens(),
-            10,
-            eos_id
-        );
-
-        Tensor full_logits =
-            model.prefill(
-                full_seq,
-                full_blocks,
-                full_cache
-            );
-
-        float diff =
-            max_logit_diff(cached_logits, full_logits);
-
-        std::cout
-            << "Step " << step
-            << " | token=" << next
-            << " | max_diff=" << diff
-            << "\n";
-
-        full_blocks.free_sequence(full_seq);
-
-        // Continue using cached path
-        logits = cached_logits;
+        // Prefill can also finish a request.
+        free_finished();
     }
-
-    cached_blocks.free_sequence(cached_seq);
 }
 
 int main() {
+
+    Scheduler scheduler;
     std::cout << "Loading weights...\n";
 
     Qwen3Weights weights =
@@ -186,24 +105,16 @@ int main() {
         "weights/merges.txt"
     );
 
-    std::string prompt;
+    std::vector<int> prompt1 = tokenizer.encode("Hello");
 
-    std::cout << "Prompt: ";
-    std::getline(std::cin, prompt);
+    std::vector<int> prompt2 = tokenizer.encode("What is CUDA?");
 
-    std::vector<int> prompt_ids =
-        tokenizer.encode(prompt);
+    std::vector<int> prompt3 = tokenizer.encode("Explain transformers");
 
     constexpr size_t NUM_BLOCKS = 128;
     constexpr size_t BLOCK_SIZE = 16;
 
     const int EOS_TOKEN_ID = 151645;
-
-    test_kv_cache(
-        model,
-        prompt_ids,
-        EOS_TOKEN_ID
-    );
 
     BlockManager blocks(
         NUM_BLOCKS,
@@ -218,26 +129,27 @@ int main() {
         QwenConfig::head_dim
     );
 
-    Sequence seq(
-        0,
-        prompt_ids,
-        20,
-        EOS_TOKEN_ID
-    );
+   Sequence seq1(1,prompt1,20,EOS_TOKEN_ID);
 
-    auto output_ids =
-        generate(
-            model,
-            seq,
-            blocks,
-            cache
-        );
+   Sequence seq2(2,prompt2,20,EOS_TOKEN_ID);
 
-    std::vector<int> generated(
-        output_ids.begin() + prompt_ids.size(),
-        output_ids.end()
-    );
+   Sequence seq3(3,prompt3,20,EOS_TOKEN_ID);
 
-    std::cout << "Response:\n";
-    std::cout << tokenizer.decode(generated) << "\n";
+   scheduler.add_sequence(seq1);
+   scheduler.add_sequence(seq2);
+   scheduler.add_sequence(seq3);
+
+   run_engine(
+       model, 
+       scheduler,
+       blocks,
+       cache
+    ); 
+
+    for(const Sequence* seq: {&seq1, &seq2, &seq3}) {
+      const auto &tokens = seq->tokens();
+      std::vector<int> generated(tokens.begin() + seq->prompt_length(), tokens.end());
+
+      std::cout << "Sequence " <<seq->id() << ": " <<tokenizer.decode(generated) << "\n";
+    }   
 }
