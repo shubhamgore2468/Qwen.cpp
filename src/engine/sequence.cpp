@@ -21,6 +21,11 @@ Sequence::Sequence(
             "Sequence cannot have an empty prompt"
         );
     }
+    if (max_new_tokens_ == 0) {
+        throw std::runtime_error(
+            "Sequence max_new_tokens must be greater than zero"
+        );
+    }
 }
 
 uint64_t Sequence::id() const {
