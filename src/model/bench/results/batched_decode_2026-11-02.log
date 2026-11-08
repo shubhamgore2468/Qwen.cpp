@@ -1,0 +1,237 @@
+Loading weights; 3 repeats, no separate warmup, fresh pools per case
+prompt_tokens=6 max_new_tokens=20 block_size=16 num_blocks=128
+START repeat=1 mode=single
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+1,single,0,prefill,1,6,6,3153.353
+1,single,1,decode,1,7,7,649.512
+1,single,2,decode,1,8,8,523.909
+1,single,3,decode,1,9,9,629.255
+1,single,4,decode,1,10,10,517.238
+1,single,5,decode,1,11,11,551.841
+1,single,6,decode,1,12,12,578.340
+1,single,7,decode,1,13,13,468.371
+1,single,8,decode,1,14,14,467.441
+1,single,9,decode,1,15,15,467.539
+1,single,10,decode,1,16,16,473.712
+1,single,11,decode,1,17,17,491.806
+1,single,12,decode,1,18,18,494.611
+1,single,13,decode,1,19,19,473.838
+1,single,14,decode,1,20,20,469.069
+1,single,15,decode,1,21,21,466.900
+1,single,16,decode,1,22,22,468.631
+1,single,17,decode,1,23,23,468.730
+1,single,18,decode,1,24,24,468.109
+1,single,19,decode,1,25,25,464.221
+SUMMARY repeat=1 mode=single prefill_ms=3153.353 decode_ms=9593.073 model_total_ms=12746.426 wall_ms=12747.885 decode_rounds=19 decode_tokens=19 avg_round_ms=504.899 amortized_ms_per_decode_token=504.899 decode_tokens_per_sec=1.981 generated=20 wall_generated_tokens_per_sec=1.569 peak_blocks=2 free_blocks_after=128
+START repeat=1 mode=serial3
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+1,serial3,0,prefill,1,6,6,2901.574
+1,serial3,1,decode,1,7,7,472.821
+1,serial3,2,prefill,1,6,6,2822.130
+1,serial3,3,decode,2,7,8,945.344
+1,serial3,4,prefill,1,6,6,2785.785
+1,serial3,5,decode,3,7,9,1392.829
+1,serial3,6,decode,3,8,10,1389.851
+1,serial3,7,decode,3,9,11,1444.237
+1,serial3,8,decode,3,10,12,1393.363
+1,serial3,9,decode,3,11,13,1395.053
+1,serial3,10,decode,3,12,14,1392.907
+1,serial3,11,decode,3,13,15,1391.444
+1,serial3,12,decode,3,14,16,1390.043
+1,serial3,13,decode,3,15,17,1393.630
+1,serial3,14,decode,3,16,18,1392.979
+1,serial3,15,decode,3,17,19,1396.191
+1,serial3,16,decode,3,18,20,1403.619
+1,serial3,17,decode,3,19,21,1392.251
+1,serial3,18,decode,3,20,22,1433.142
+1,serial3,19,decode,3,21,23,1405.910
+1,serial3,20,decode,3,22,24,1404.429
+1,serial3,21,decode,3,23,25,1405.436
+1,serial3,22,decode,2,24,25,935.635
+1,serial3,23,decode,1,25,25,466.540
+SUMMARY repeat=1 mode=serial3 prefill_ms=8509.490 decode_ms=26637.654 model_total_ms=35147.144 wall_ms=35151.251 decode_rounds=21 decode_tokens=57 avg_round_ms=1268.460 amortized_ms_per_decode_token=467.327 decode_tokens_per_sec=2.140 generated=60 wall_generated_tokens_per_sec=1.707 peak_blocks=6 free_blocks_after=128
+START repeat=1 mode=batch3
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+1,batch3,0,prefill,1,6,6,3039.334
+1,batch3,1,decode,1,7,7,492.063
+1,batch3,2,prefill,1,6,6,2793.383
+1,batch3,3,decode,2,7,8,932.587
+1,batch3,4,prefill,1,6,6,2841.492
+1,batch3,5,decode,3,7,9,1473.195
+1,batch3,6,decode,3,8,10,1428.599
+1,batch3,7,decode,3,9,11,1405.656
+1,batch3,8,decode,3,10,12,1397.420
+1,batch3,9,decode,3,11,13,1426.151
+1,batch3,10,decode,3,12,14,1446.563
+1,batch3,11,decode,3,13,15,1423.617
+1,batch3,12,decode,3,14,16,1414.054
+1,batch3,13,decode,3,15,17,1415.481
+1,batch3,14,decode,3,16,18,1418.491
+1,batch3,15,decode,3,17,19,1405.102
+1,batch3,16,decode,3,18,20,1404.374
+1,batch3,17,decode,3,19,21,1422.094
+1,batch3,18,decode,3,20,22,1479.176
+1,batch3,19,decode,3,21,23,1421.474
+1,batch3,20,decode,3,22,24,1409.026
+1,batch3,21,decode,3,23,25,1401.565
+1,batch3,22,decode,2,24,25,941.330
+1,batch3,23,decode,1,25,25,465.315
+SUMMARY repeat=1 mode=batch3 prefill_ms=8674.209 decode_ms=27023.334 model_total_ms=35697.542 wall_ms=35701.552 decode_rounds=21 decode_tokens=57 avg_round_ms=1286.825 amortized_ms_per_decode_token=474.094 decode_tokens_per_sec=2.109 generated=60 wall_generated_tokens_per_sec=1.681 peak_blocks=6 free_blocks_after=128
+START repeat=2 mode=batch3
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+2,batch3,0,prefill,1,6,6,2989.917
+2,batch3,1,decode,1,7,7,485.601
+2,batch3,2,prefill,1,6,6,2788.207
+2,batch3,3,decode,2,7,8,935.936
+2,batch3,4,prefill,1,6,6,2788.141
+2,batch3,5,decode,3,7,9,1401.532
+2,batch3,6,decode,3,8,10,1394.297
+2,batch3,7,decode,3,9,11,1401.666
+2,batch3,8,decode,3,10,12,1399.352
+2,batch3,9,decode,3,11,13,1411.222
+2,batch3,10,decode,3,12,14,1397.106
+2,batch3,11,decode,3,13,15,1401.833
+2,batch3,12,decode,3,14,16,1402.554
+2,batch3,13,decode,3,15,17,1415.639
+2,batch3,14,decode,3,16,18,1422.259
+2,batch3,15,decode,3,17,19,1413.167
+2,batch3,16,decode,3,18,20,1401.872
+2,batch3,17,decode,3,19,21,1497.489
+2,batch3,18,decode,3,20,22,1427.375
+2,batch3,19,decode,3,21,23,1430.779
+2,batch3,20,decode,3,22,24,1402.786
+2,batch3,21,decode,3,23,25,1403.146
+2,batch3,22,decode,2,24,25,952.772
+2,batch3,23,decode,1,25,25,477.507
+SUMMARY repeat=2 mode=batch3 prefill_ms=8566.265 decode_ms=26875.891 model_total_ms=35442.155 wall_ms=35446.134 decode_rounds=21 decode_tokens=57 avg_round_ms=1279.804 amortized_ms_per_decode_token=471.507 decode_tokens_per_sec=2.121 generated=60 wall_generated_tokens_per_sec=1.693 peak_blocks=6 free_blocks_after=128
+START repeat=2 mode=single
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+2,single,0,prefill,1,6,6,2964.697
+2,single,1,decode,1,7,7,489.059
+2,single,2,decode,1,8,8,469.353
+2,single,3,decode,1,9,9,463.188
+2,single,4,decode,1,10,10,463.462
+2,single,5,decode,1,11,11,463.477
+2,single,6,decode,1,12,12,463.194
+2,single,7,decode,1,13,13,464.442
+2,single,8,decode,1,14,14,466.021
+2,single,9,decode,1,15,15,464.235
+2,single,10,decode,1,16,16,463.152
+2,single,11,decode,1,17,17,462.911
+2,single,12,decode,1,18,18,466.082
+2,single,13,decode,1,19,19,465.223
+2,single,14,decode,1,20,20,465.139
+2,single,15,decode,1,21,21,464.634
+2,single,16,decode,1,22,22,477.589
+2,single,17,decode,1,23,23,530.863
+2,single,18,decode,1,24,24,495.505
+2,single,19,decode,1,25,25,502.757
+SUMMARY repeat=2 mode=single prefill_ms=2964.697 decode_ms=9000.286 model_total_ms=11964.983 wall_ms=11966.385 decode_rounds=19 decode_tokens=19 avg_round_ms=473.699 amortized_ms_per_decode_token=473.699 decode_tokens_per_sec=2.111 generated=20 wall_generated_tokens_per_sec=1.671 peak_blocks=2 free_blocks_after=128
+START repeat=2 mode=serial3
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+2,serial3,0,prefill,1,6,6,3027.274
+2,serial3,1,decode,1,7,7,489.934
+2,serial3,2,prefill,1,6,6,2794.474
+2,serial3,3,decode,2,7,8,927.343
+2,serial3,4,prefill,1,6,6,2814.578
+2,serial3,5,decode,3,7,9,1397.576
+2,serial3,6,decode,3,8,10,1405.404
+2,serial3,7,decode,3,9,11,1390.154
+2,serial3,8,decode,3,10,12,1400.644
+2,serial3,9,decode,3,11,13,1401.237
+2,serial3,10,decode,3,12,14,1979.867
+2,serial3,11,decode,3,13,15,1715.855
+2,serial3,12,decode,3,14,16,1523.358
+2,serial3,13,decode,3,15,17,1435.506
+2,serial3,14,decode,3,16,18,1403.304
+2,serial3,15,decode,3,17,19,1394.216
+2,serial3,16,decode,3,18,20,1726.187
+2,serial3,17,decode,3,19,21,1989.245
+2,serial3,18,decode,3,20,22,1773.114
+2,serial3,19,decode,3,21,23,1661.712
+2,serial3,20,decode,3,22,24,3351.157
+2,serial3,21,decode,3,23,25,2469.027
+2,serial3,22,decode,2,24,25,1121.851
+2,serial3,23,decode,1,25,25,611.256
+SUMMARY repeat=2 mode=serial3 prefill_ms=8636.325 decode_ms=32567.947 model_total_ms=41204.272 wall_ms=41209.778 decode_rounds=21 decode_tokens=57 avg_round_ms=1550.855 amortized_ms_per_decode_token=571.367 decode_tokens_per_sec=1.750 generated=60 wall_generated_tokens_per_sec=1.456 peak_blocks=6 free_blocks_after=128
+START repeat=3 mode=serial3
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+3,serial3,0,prefill,1,6,6,3572.591
+3,serial3,1,decode,1,7,7,1402.740
+3,serial3,2,prefill,1,6,6,4651.361
+3,serial3,3,decode,2,7,8,1847.868
+3,serial3,4,prefill,1,6,6,4106.267
+3,serial3,5,decode,3,7,9,1924.186
+3,serial3,6,decode,3,8,10,1597.540
+3,serial3,7,decode,3,9,11,1478.240
+3,serial3,8,decode,3,10,12,2070.644
+3,serial3,9,decode,3,11,13,3633.265
+3,serial3,10,decode,3,12,14,4452.855
+3,serial3,11,decode,3,13,15,2682.820
+3,serial3,12,decode,3,14,16,1600.532
+3,serial3,13,decode,3,15,17,1463.993
+3,serial3,14,decode,3,16,18,1524.157
+3,serial3,15,decode,3,17,19,3148.874
+3,serial3,16,decode,3,18,20,2385.609
+3,serial3,17,decode,3,19,21,3230.702
+3,serial3,18,decode,3,20,22,2418.462
+3,serial3,19,decode,3,21,23,2602.599
+3,serial3,20,decode,3,22,24,2071.317
+3,serial3,21,decode,3,23,25,1557.299
+3,serial3,22,decode,2,24,25,979.311
+3,serial3,23,decode,1,25,25,490.904
+SUMMARY repeat=3 mode=serial3 prefill_ms=12330.219 decode_ms=44563.917 model_total_ms=56894.135 wall_ms=56901.862 decode_rounds=21 decode_tokens=57 avg_round_ms=2122.091 amortized_ms_per_decode_token=781.823 decode_tokens_per_sec=1.279 generated=60 wall_generated_tokens_per_sec=1.054 peak_blocks=6 free_blocks_after=128
+START repeat=3 mode=batch3
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+3,batch3,0,prefill,1,6,6,2991.532
+3,batch3,1,decode,1,7,7,485.882
+3,batch3,2,prefill,1,6,6,2887.106
+3,batch3,3,decode,2,7,8,1036.465
+3,batch3,4,prefill,1,6,6,3059.893
+3,batch3,5,decode,3,7,9,1814.612
+3,batch3,6,decode,3,8,10,1553.810
+3,batch3,7,decode,3,9,11,1594.552
+3,batch3,8,decode,3,10,12,1526.530
+3,batch3,9,decode,3,11,13,1787.776
+3,batch3,10,decode,3,12,14,1573.466
+3,batch3,11,decode,3,13,15,1469.014
+3,batch3,12,decode,3,14,16,1513.814
+3,batch3,13,decode,3,15,17,1463.976
+3,batch3,14,decode,3,16,18,1415.149
+3,batch3,15,decode,3,17,19,1443.579
+3,batch3,16,decode,3,18,20,1671.013
+3,batch3,17,decode,3,19,21,1538.129
+3,batch3,18,decode,3,20,22,1442.334
+3,batch3,19,decode,3,21,23,1412.254
+3,batch3,20,decode,3,22,24,1405.099
+3,batch3,21,decode,3,23,25,1402.790
+3,batch3,22,decode,2,24,25,937.735
+3,batch3,23,decode,1,25,25,468.314
+SUMMARY repeat=3 mode=batch3 prefill_ms=8938.530 decode_ms=28956.293 model_total_ms=37894.824 wall_ms=37899.180 decode_rounds=21 decode_tokens=57 avg_round_ms=1378.871 amortized_ms_per_decode_token=508.005 decode_tokens_per_sec=1.968 generated=60 wall_generated_tokens_per_sec=1.583 peak_blocks=6 free_blocks_after=128
+START repeat=3 mode=single
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+3,single,0,prefill,1,6,6,2891.921
+3,single,1,decode,1,7,7,482.175
+3,single,2,decode,1,8,8,480.327
+3,single,3,decode,1,9,9,468.144
+3,single,4,decode,1,10,10,467.260
+3,single,5,decode,1,11,11,467.373
+3,single,6,decode,1,12,12,468.843
+3,single,7,decode,1,13,13,470.552
+3,single,8,decode,1,14,14,474.460
+3,single,9,decode,1,15,15,473.135
+3,single,10,decode,1,16,16,467.837
+3,single,11,decode,1,17,17,472.603
+3,single,12,decode,1,18,18,464.399
+3,single,13,decode,1,19,19,464.048
+3,single,14,decode,1,20,20,468.559
+3,single,15,decode,1,21,21,465.197
+3,single,16,decode,1,22,22,467.049
+3,single,17,decode,1,23,23,475.835
+3,single,18,decode,1,24,24,476.768
+3,single,19,decode,1,25,25,471.453
+SUMMARY repeat=3 mode=single prefill_ms=2891.921 decode_ms=8946.017 model_total_ms=11837.938 wall_ms=11839.330 decode_rounds=19 decode_tokens=19 avg_round_ms=470.843 amortized_ms_per_decode_token=470.843 decode_tokens_per_sec=2.124 generated=20 wall_generated_tokens_per_sec=1.689 peak_blocks=2 free_blocks_after=128
+MEDIAN mode=single prefill_ms=2964.697 decode_ms=9000.286 model_total_ms=11964.983 wall_ms=11966.385 avg_round_ms=473.699 amortized_ms_per_decode_token=473.699 decode_tokens_per_sec=2.111
+MEDIAN mode=serial3 prefill_ms=8636.325 decode_ms=32567.947 model_total_ms=41204.272 wall_ms=41209.778 avg_round_ms=1550.855 amortized_ms_per_decode_token=571.367 decode_tokens_per_sec=1.750
+MEDIAN mode=batch3 prefill_ms=8674.209 decode_ms=27023.334 model_total_ms=35697.542 wall_ms=35701.552 avg_round_ms=1286.825 amortized_ms_per_decode_token=474.094 decode_tokens_per_sec=2.109
+PASS: identical generated tokens across all modes/repeats; all blocks released

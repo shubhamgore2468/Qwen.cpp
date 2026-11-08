@@ -27,6 +27,12 @@ Tensor apply_rope(
     size_t start_pos = 0
 );
 
+Tensor apply_rope_batch(
+    const Tensor& x,
+    float theta,
+    const std::vector<size_t>& positions
+);
+
 Tensor causal_gqa_attention(
     const Tensor& q,
     const Tensor& k,
@@ -47,4 +53,12 @@ Tensor paged_gqa_attn(
     const Sequence& seq,
     size_t layer_idx,
     size_t start_pos
+);
+
+Tensor paged_gqa_attn_batch(
+    const Tensor& q,
+    const PagedKVCache& cache,
+    const std::vector<Sequence*>& seqs,
+    size_t layer_idx,
+    const std::vector<size_t>& positions
 );

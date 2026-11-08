@@ -3,6 +3,7 @@
 #include <deque>
 #include <vector>
 #include "sequence.h"
+#include "batch.h"
 
 class Scheduler {
 public:
@@ -10,7 +11,7 @@ public:
 
     std::vector<Sequence*> schedule_prefill();
 
-    std::vector<Sequence*> schedule_decode();
+    BatchDecode schedule_decode();
 
     std::vector<Sequence*> take_finished();
 

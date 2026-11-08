@@ -1,24 +1,27 @@
+#pragma once
+
 #include <vector>
 
 #include "model.h"
 #include "sequence.h"
 #include "block_manager.h"
-#include "paged_kv_cache"
+#include "../kv/paged_kv_cache.h"
+#include "batch.h"
 
 class ModelRunner {
   public:
     ModelRunner(
-        Qwwen3Model& model,
+        Qwen3Model& model,
         BlockManager& blocks,
-        PagedKVcache& cache
+        PagedKVCache& cache
     ) : model_(model), blocks_(blocks), cache_(cache) {}
 
     std::vector<Tensor> prefill( const std::vector<Sequence*>& seqs);
 
-    std::vector<Tensor> decode( const std::<Sequence*>& seqs);
+    std::vector<Tensor> decode( const BatchDecode& batch );
 
   private:
     Qwen3Model& model_;
     BlockManager& blocks_;
     PagedKVCache& cache_;
-}
+};

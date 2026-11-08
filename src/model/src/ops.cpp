@@ -155,6 +155,41 @@ Tensor apply_rope(const Tensor& x, float theta, size_t start_pos) {
     return out;
 }
 
+Tensor apply_rope_batch(
+    const Tensor& x,
+    float theta,
+    const std::vector<size_t>& positions
+) {
+    if (x.shape.size() != 3 || positions.size() != x.shape[0])
+        throw std::runtime_error("Batched RoPE expects [B, heads, dim] and B positions");
+
+    const size_t batch = x.shape[0];
+    const size_t heads = x.shape[1];
+    const size_t dim = x.shape[2];
+    if (heads == 0 || dim == 0 || dim % 2 != 0 ||
+        x.data.size() != batch * heads * dim)
+        throw std::runtime_error("Invalid batched RoPE tensor");
+
+    Tensor out = x;
+    const size_t half = dim / 2;
+    for (size_t b = 0; b < batch; ++b) {
+        for (size_t h = 0; h < heads; ++h) {
+            const size_t base = (b * heads + h) * dim;
+            for (size_t i = 0; i < half; ++i) {
+                const float freq = 1.0f / std::pow(theta, (2.0f * i) / dim);
+                const float angle = positions[b] * freq;
+                const float c = std::cos(angle);
+                const float s = std::sin(angle);
+                const float x1 = x.data[base + i];
+                const float x2 = x.data[base + i + half];
+                out.data[base + i] = x1 * c - x2 * s;
+                out.data[base + i + half] = x2 * c + x1 * s;
+            }
+        }
+    }
+    return out;
+}
+
 // Attention QKV = softmax(QK).T * V
 
 Tensor causal_gqa_attention(
@@ -302,6 +337,55 @@ Tensor multiply(const Tensor& a, const Tensor& b) {
         out.data[i] = a.data[i] * b.data[i];
 
     return out;
+}
+
+Tensor paged_gqa_attn_batch(
+    const Tensor& q,
+    const PagedKVCache& cache,
+    const std::vector<Sequence*>& seqs,
+    size_t layer_idx,
+    const std::vector<size_t>& positions
+  ) {
+  if(q.shape.size() != 3) throw std::runtime_error("Expected Q [B, heads, dim]");
+
+  const size_t B = seqs.size();
+
+  if(q.shape[0] != B || positions.size() != B) throw std::runtime_error("Batch metadata mismatch");
+
+  const size_t heads = q.shape[1];
+  const size_t dim = q.shape[2];
+  const size_t row_size = heads * dim;
+  if (heads == 0 || dim != cache.head_dim() ||
+      cache.num_kv_heads() == 0 || heads % cache.num_kv_heads() != 0 ||
+      cache.block() == 0 || layer_idx >= cache.num_layers() ||
+      q.data.size() != B * row_size)
+    throw std::runtime_error("Invalid batched attention tensor or cache");
+
+  for (size_t b = 0; b < B; ++b) {
+    if (seqs[b] == nullptr || positions[b] >= seqs[b]->length())
+      throw std::runtime_error("Invalid batched attention sequence or position");
+    if (positions[b] / cache.block() >= seqs[b]->block_table().size())
+      throw std::runtime_error("Missing KV block for batched attention");
+  }
+
+  Tensor out;
+  out.shape = { B, heads, dim };
+  out.data.resize(B * row_size);
+
+  for(size_t b = 0; b<B; ++b) {
+    Tensor q_row;
+    q_row.shape = {1, heads, dim};
+
+    const size_t offset = b * row_size;
+
+    q_row.data.assign( q.data.begin() + offset, q.data.begin() + offset + row_size );
+
+    Tensor attn_row = paged_gqa_attn(q_row, cache, *seqs[b], layer_idx, positions[b] );
+
+    std::copy( attn_row.data.begin(), attn_row.data.end(), out.data.begin() + offset );
+  }
+
+  return out;
 }
 
 Tensor paged_gqa_attn(

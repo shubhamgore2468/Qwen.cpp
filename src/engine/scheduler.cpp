@@ -1,10 +1,20 @@
 #include "scheduler.h"
+#include <stdexcept>
 
 bool Scheduler::has_work() const {
   return !waiting_.empty() || !running_.empty();
 }
 
 void Scheduler::add_sequence(Sequence& seq) {
+  for (const auto* queue : {&waiting_, &running_}) {
+    for (const Sequence* existing : *queue) {
+      if (existing == &seq || existing->id() == seq.id())
+        throw std::runtime_error("Sequence already registered with scheduler");
+    }
+  }
+  if (seq.status() != SequenceStatus::WAITING ||
+      !seq.block_table().empty() || seq.num_generated_tokens() != 0)
+    throw std::runtime_error("Scheduler requires a fresh sequence");
   seq.set_status(SequenceStatus::WAITING);
   waiting_.push_back(&seq);
 }
@@ -24,17 +34,19 @@ std::vector<Sequence*> Scheduler::schedule_prefill() {
   return {seq};
 }
 
-std::vector<Sequence*> Scheduler::schedule_decode() {
-  
-  std::vector<Sequence*> result;
+BatchDecode Scheduler::schedule_decode() {
+    BatchDecode batch;
 
-  for(Sequence* seq: running_) {
-    if(!seq -> is_finished()) {
-      result.push_back(seq);
+    for (Sequence* seq : running_) {
+
+        if (seq->is_finished())
+            continue;
+
+        batch.seqs.push_back(seq);
+
     }
-  }
 
-  return result;
+    return batch;
 }
 
 std::vector<Sequence*> Scheduler::take_finished() {

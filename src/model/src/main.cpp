@@ -9,6 +9,7 @@
 #include "../../kv/block_manager.h"
 #include "../../kv/paged_kv_cache.h"
 #include "../../engine/scheduler.h"
+#include "../../engine/model_runner.h"
 
 int argmax_last_token(const Tensor& logits) {
   size_t seq_len = logits.shape[0];
@@ -58,35 +59,40 @@ std::vector<int> generate(
 }
 
 void run_engine(
-    Qwen3Model& model,
     Scheduler& scheduler,
-    BlockManager& blocks,
-    PagedKVCache& cache
-) {
-    auto free_finished = [&]() {
+    ModelRunner& runner,
+    BlockManager& blocks
+   ) {
+
+    while (scheduler.has_work()) {
+
+        auto decode_batch = scheduler.schedule_decode();
+
+        auto decode_logits = runner.decode(decode_batch);
+
+        for( size_t i=0; i<decode_batch.seqs.size(); ++i){
+          int next = argmax_last_token(decode_logits[i]);
+
+          decode_batch.seqs[i]->append_token(next);
+        }
+
         for (Sequence* seq : scheduler.take_finished()) {
             blocks.free_sequence(*seq);
         }
-    };
 
-    while (scheduler.has_work()) {
-        // Advance existing requests.
-        for (Sequence* seq : scheduler.schedule_decode()) {
-            Tensor logits = model.decode(*seq, blocks, cache);
-            seq->append_token(argmax_last_token(logits));
+        auto prefill_batch = scheduler.schedule_prefill();
+
+        auto prefill_logits = runner.prefill(prefill_batch);
+
+        for( size_t i=0; i<prefill_batch.size(); ++i){
+          int next = argmax_last_token(prefill_logits[i]);
+          prefill_batch[i]->append_token(next);
         }
 
-        // Make completed requests' blocks available for new requests.
-        free_finished();
-
-        // Start a new request.
-        for (Sequence* seq : scheduler.schedule_prefill()) {
-            Tensor logits = model.prefill(*seq, blocks, cache);
-            seq->append_token(argmax_last_token(logits));
+        for (Sequence* seq : scheduler.take_finished()) {
+            blocks.free_sequence(*seq);
         }
 
-        // Prefill can also finish a request.
-        free_finished();
     }
 }
 
@@ -129,6 +135,12 @@ int main() {
         QwenConfig::head_dim
     );
 
+    ModelRunner runner(
+        model,
+        blocks,
+        cache
+    );
+
    Sequence seq1(1,prompt1,20,EOS_TOKEN_ID);
 
    Sequence seq2(2,prompt2,20,EOS_TOKEN_ID);
@@ -140,10 +152,9 @@ int main() {
    scheduler.add_sequence(seq3);
 
    run_engine(
-       model, 
        scheduler,
-       blocks,
-       cache
+       runner,
+       blocks
     ); 
 
     for(const Sequence* seq: {&seq1, &seq2, &seq3}) {

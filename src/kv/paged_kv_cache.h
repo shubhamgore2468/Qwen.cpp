@@ -48,6 +48,7 @@ class PagedKVCache {
     size_t head_dim() const { return head_dim_; }
     size_t block() const { return block_size_; }
     size_t num_layers() const { return num_layers_; }
+    size_t num_blocks() const { return num_blocks_; }
 
   private:
     size_t num_layers_;
