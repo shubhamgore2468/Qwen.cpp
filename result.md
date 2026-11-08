@@ -244,3 +244,106 @@ g++ -O3 -std=c++17 -Wall -Wextra -pedantic \
 - The final generated token is selected from prefill/decode logits but does not require another decode call, so there are 19 timed decode calls for 20 generated tokens, matching the earlier Sequence benchmark convention.
 - The paged cached path matched full recomputation with `max_diff=0` on short and block-boundary-crossing prompts.
 - Absolute latency is machine/load dependent; the useful result is the approximately flat decode curve and 2.13 decode tokens/sec in this run.
+
+---
+
+# Batched decode versus current individual-decode controls
+
+Date: 2026-11-02
+
+Source: `src/model/bench/bench_batched_decode.cpp`. Full per-event measurements:
+[raw benchmark log](src/model/bench/results/batched_decode_2026-11-02.log).
+
+## Method
+
+- Same historical prompt: "Hello, how are you?" (6 tokens), 20 generated tokens per request, EOS ID 151645.
+- 128 physical KV blocks, block size 16; no prefix sharing.
+- Apple Clang 21.0.0, arm64, `-O3 -std=c++17 -Wall -Wextra -pedantic`.
+- Three cases: `single` = one request using individual decode; `serial3` = three interleaved requests using individual decode calls; `batch3` = three interleaved requests using one batched decode call per round.
+- All cases use the scheduler's one-prefill-admission-per-iteration policy and sequential prefill. Three-request decode rounds ramp up and drain with active sizes 1, 2, then 3, eventually 2 and 1.
+- Three repeats, rotated order: single/serial3/batch3, batch3/single/serial3, serial3/batch3/single. One weight load, fresh sequences and cache pool per case, no separate warmup. Cases run sequentially.
+- Prefill/decode timings exclude weight loading, tokenization, cache construction, sampling, scheduler work, cleanup and logging. Decode includes slot reservation and output handling (including the batched runner's logits-row copies). Engine wall time includes scheduling, sampling, and cleanup; console output is outside timing.
+- The first generated token comes from prefill. Thus `single` performs 19 decode rounds producing 19 decoded tokens; each three-request case performs 21 rounds producing 57 decoded tokens and 60 total generated tokens.
+- `model_total_ms` is summed prefill + decode time, matching the historical total-time convention. Aggregate decode throughput is decoded tokens / decode time. Amortized time per token is not an individual request's inter-token latency.
+
+Build and run from the project root:
+
+```bash
+g++ -O3 -std=c++17 -Wall -Wextra -pedantic \
+  src/model/bench/bench_batched_decode.cpp \
+  src/model/src/model.cpp src/model/src/ops.cpp src/model/src/weight_loader.cpp \
+  src/kv/paged_kv_cache.cpp src/kv/block_manager.cpp \
+  src/engine/sequence.cpp src/engine/scheduler.cpp src/engine/model_runner.cpp \
+  src/tokenizer/tokenizer.cpp \
+  -Isrc/model/src -Isrc/kv -Isrc/engine -Isrc/tokenizer \
+  -o /tmp/bench_batched_decode && /tmp/bench_batched_decode
+```
+
+## Every repeat
+
+Prefill is the sum across all requests in that run. All times are milliseconds.
+
+| repeat | mode | prefill | decode total | model total | amortized ms/decode token | aggregate decode tokens/sec |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | single | 3153.353 | 9593.073 | 12746.426 | 504.899 | 1.981 |
+| 1 | serial3 | 8509.490 | 26637.654 | 35147.144 | 467.327 | 2.140 |
+| 1 | batch3 | 8674.209 | 27023.334 | 35697.542 | 474.094 | 2.109 |
+| 2 | batch3 | 8566.265 | 26875.891 | 35442.155 | 471.507 | 2.121 |
+| 2 | single | 2964.697 | 9000.286 | 11964.983 | 473.699 | 2.111 |
+| 2 | serial3 | 8636.325 | 32567.947 | 41204.272 | 571.367 | 1.750 |
+| 3 | serial3 | 12330.219 | 44563.917 | 56894.135 | 781.823 | 1.279 |
+| 3 | batch3 | 8938.530 | 28956.293 | 37894.824 | 508.005 | 1.968 |
+| 3 | single | 2891.921 | 8946.017 | 11837.938 | 470.843 | 2.124 |
+
+## Median of three repeats
+
+Each column is independently aggregated; medians of components need not sum to the median total.
+
+| mode | prefill total ms | mean decode-round ms | amortized ms/decode token | aggregate decode tokens/sec | model total ms | engine wall ms |
+|---|---:|---:|---:|---:|---:|---:|
+| single | 2964.697 | 473.699 | 473.699 | 2.111 | 11964.983 | 11966.385 |
+| serial3 | 8636.325 | 1550.855 | 571.367 | 1.750 | 41204.272 | 41209.778 |
+| batch3 | 8674.209 | 1286.825 | 474.094 | 2.109 | 35697.542 | 35701.552 |
+
+The single case generates 20 tokens; serial3 and batch3 each generate 60. Their total times are therefore different workloads. The three-request decode-round average includes partially filled rounds; it is not the latency of a full batch of three.
+
+## Batched per-round latency, repeat 1
+
+Sequence lengths are measured before decode, including each sequence's pending token.
+
+| decode round | active requests | min–max sequence length | latency ms |
+|---|---:|---|---:|
+| 0 | 1 | 7–7 | 492.063 |
+| 1 | 2 | 7–8 | 932.587 |
+| 2 | 3 | 7–9 | 1473.195 |
+| 3 | 3 | 8–10 | 1428.599 |
+| 4 | 3 | 9–11 | 1405.656 |
+| 5 | 3 | 10–12 | 1397.420 |
+| 6 | 3 | 11–13 | 1426.151 |
+| 7 | 3 | 12–14 | 1446.563 |
+| 8 | 3 | 13–15 | 1423.617 |
+| 9 | 3 | 14–16 | 1414.054 |
+| 10 | 3 | 15–17 | 1415.481 |
+| 11 | 3 | 16–18 | 1418.491 |
+| 12 | 3 | 17–19 | 1405.102 |
+| 13 | 3 | 18–20 | 1404.374 |
+| 14 | 3 | 19–21 | 1422.094 |
+| 15 | 3 | 20–22 | 1479.176 |
+| 16 | 3 | 21–23 | 1421.474 |
+| 17 | 3 | 22–24 | 1409.026 |
+| 18 | 3 | 23–25 | 1401.565 |
+| 19 | 2 | 24–25 | 941.330 |
+| 20 | 1 | 25–25 | 465.315 |
+
+The three sequential prefills in this run took 3039.334, 2793.383, and 2841.492 ms.
+
+## Validation and interpretation
+
+- All nine runs generated exactly 20 tokens per request, stopped with MAX_TOKENS, and produced identical token histories across modes and repeats.
+- Single-request peak allocation: 2 blocks. Three-request peak allocation: 6 blocks. All 128 blocks were free after every run.
+- This benchmark checks generated-token equality, not full-logit parity. The separate batched-decode regression test previously passed with max_diff=0 across reordered/shrinking batches, unequal contexts, and block-boundary growth.
+- Batched aggregate decode throughput ranged from 1.968 to 2.121 tokens/sec; serial3 ranged from 1.279 to 2.140. Serial repeats 2 and 3 had substantial latency excursions. These measurements do not establish a reliable batching speedup.
+- Repeat 1 was close: serial3 2.140 versus batch3 2.109 tokens/sec. The median's apparent batching advantage is affected by the slower serial repeats, so it should not be interpreted as a demonstrated algorithmic improvement.
+- The current single-request median (473.699 ms/decode token) is close to the October 4 historical run (470.565 ms). Historical runs were taken at different times and are context, not controlled comparisons.
+- The batched implementation is a functioning shared forward pass, but `linear()` still traverses one token row at a time using scalar dot-product loops; attention is still per sequence. This offers limited cross-row weight reuse and helps explain why batching has not yet demonstrated increased aggregate throughput. No throughput optimization was made for this benchmark.
+- Near-flat latency over these short contexts does not imply O(1) decode complexity; attention still grows with context length.
