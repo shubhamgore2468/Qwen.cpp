@@ -1,4 +1,5 @@
 #include "scheduler.h"
+#include "sequence.h"
 #include <stdexcept>
 
 bool Scheduler::has_work() const {
@@ -15,23 +16,37 @@ void Scheduler::add_sequence(Sequence& seq) {
   if (seq.status() != SequenceStatus::WAITING ||
       !seq.block_table().empty() || seq.num_generated_tokens() != 0)
     throw std::runtime_error("Scheduler requires a fresh sequence");
+  const size_t required_blocks = 1 + (seq.prompt_length() - 1) / blocks_.block_size();
+  if (required_blocks > blocks_.total_block_count())
+    throw std::length_error("Prompt exceeds total KV cache capacity");
   seq.set_status(SequenceStatus::WAITING);
   waiting_.push_back(&seq);
 }
 
-std::vector<Sequence*> Scheduler::schedule_prefill() {
-  if(waiting_.empty()){
-    return {};
-  }
+std::vector<Sequence*> Scheduler::schedule_prefill(
+    std::string_view cache_identity
+) {
+    if (waiting_.empty()) {
+        return {};
+    }
 
-  Sequence* seq = waiting_.front();
-  waiting_.pop_front();
+    Sequence* seq = waiting_.front();
 
-  seq->set_status(SequenceStatus::RUNNING);
+    try {
 
-  running_.push_back(seq);
+      blocks_.allocate_sequence(*seq, cache_identity);
+        
+    } catch (const InsufficientBlocks&) {
+        return {};
+    }
 
-  return {seq};
+    waiting_.pop_front();
+
+    seq->set_status(SequenceStatus::RUNNING);
+
+    running_.push_back(seq);
+
+    return {seq};
 }
 
 BatchDecode Scheduler::schedule_decode() {

@@ -55,6 +55,14 @@ const std::vector<int>& Sequence::tokens() const {
     return tokens_;
 }
 
+size_t Sequence::cached_tokens() const {
+    return cached_tokens_;
+}
+
+void Sequence::set_cached_tokens(size_t count) {
+    cached_tokens_ = count;
+}
+
 void Sequence::append_token(int token) {
     tokens_.push_back(token);
 

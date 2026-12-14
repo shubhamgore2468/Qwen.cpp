@@ -56,7 +56,7 @@ void PagedKVCache::write_token(
 
     if (token_index >= k.shape[0])
       throw std::runtime_error("invalid token index");
-    
+
     for(size_t h=0; h<num_kv_heads_; ++h) {
       for(size_t d = 0; d<head_dim_; ++d) {
 
@@ -89,7 +89,7 @@ const float* PagedKVCache::k_ptr(
 
     if (kv_head >= num_kv_heads_)
         throw std::runtime_error("invalid KV head");
-    
+
     size_t start = offset(phy_block, slot, kv_head, 0);
 
     return layers_[layer_idx].k.data() + start;
@@ -113,7 +113,7 @@ const float* PagedKVCache::v_ptr(
 
     if (kv_head >= num_kv_heads_)
         throw std::runtime_error("invalid KV head");
-    
+
     size_t start = offset(phy_block, slot, kv_head, 0);
 
     return layers_[layer_idx].v.data() + start;

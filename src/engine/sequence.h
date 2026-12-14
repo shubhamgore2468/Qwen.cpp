@@ -49,6 +49,10 @@ class Sequence {
 
     std::vector<size_t>& block_table();
 
+    size_t cached_tokens() const;
+
+    void set_cached_tokens(size_t count);
+
   private:
     uint64_t id_;
     std::vector<int> tokens_;
@@ -61,5 +65,7 @@ class Sequence {
 
     int eos_token_id_;
     StopReason stop_reason_ = StopReason::NONE;
+
+    size_t cached_tokens_ = 0;
 };
 

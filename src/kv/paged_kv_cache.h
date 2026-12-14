@@ -76,4 +76,5 @@ class PagedKVCache {
         size_t layer,
         const Sequence& seq
       ) const;
+
 };

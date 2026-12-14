@@ -1,6 +1,8 @@
 #pragma once
 
 #include <vector>
+#include <string>
+#include <utility>
 
 #include "model.h"
 #include "sequence.h"
@@ -13,8 +15,10 @@ class ModelRunner {
     ModelRunner(
         Qwen3Model& model,
         BlockManager& blocks,
-        PagedKVCache& cache
-    ) : model_(model), blocks_(blocks), cache_(cache) {}
+        PagedKVCache& cache,
+        std::string cache_identity
+    ) : model_(model), blocks_(blocks), cache_(cache),
+        cache_identity_(std::move(cache_identity)) {}
 
     std::vector<Tensor> prefill( const std::vector<Sequence*>& seqs);
 
@@ -24,4 +28,6 @@ class ModelRunner {
     Qwen3Model& model_;
     BlockManager& blocks_;
     PagedKVCache& cache_;
+    // Identifies the weights/configuration bound to this cache pool.
+    const std::string cache_identity_;
 };
