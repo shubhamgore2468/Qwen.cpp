@@ -64,6 +64,7 @@ int main() {
       QwenConfig::num_kv_heads,
       QwenConfig::head_dim);
   Sequence cached_seq(1, prompt_ids, 10, eos_token_id);
+  cached_blocks.allocate_sequence(cached_seq);
   cached_seq.set_status(SequenceStatus::RUNNING);
 
   Tensor logits = model.prefill(cached_seq, cached_blocks, cached_cache);
@@ -86,6 +87,7 @@ int main() {
         QwenConfig::num_kv_heads,
         QwenConfig::head_dim);
     Sequence full_seq(2, cached_seq.tokens(), 10, eos_token_id);
+    full_blocks.allocate_sequence(full_seq);
     Tensor full_logits = model.prefill(full_seq, full_blocks, full_cache);
 
     const float diff = max_last_logit_diff(cached_logits, full_logits);

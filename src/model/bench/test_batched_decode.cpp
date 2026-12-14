@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -72,17 +73,137 @@ static void test_rope() {
 }
 
 static void test_scheduler() {
-    Scheduler scheduler;
-    Sequence a(1, {1}, 1, 99), same_id(1, {2}, 1, 99);
+    BlockManager blocks(1, 4);
+    Scheduler scheduler(blocks);
+    Sequence oversized(0, {1, 2, 3, 4, 5}, 1, 99);
+    try {
+        scheduler.add_sequence(oversized);
+        throw std::runtime_error("Expected oversized prompt rejection");
+    } catch (const std::length_error&) {}
+    require(!scheduler.has_work() && blocks.free_block_count() == 1,
+            "Oversized prompt entered the queue or consumed a block");
+
+    Sequence a(1, {1, 2, 3, 4}, 1, 99), same_id(1, {2}, 1, 99);
     scheduler.add_sequence(a);
     rejects([&] { scheduler.add_sequence(a); });
     rejects([&] { scheduler.add_sequence(same_id); });
     require(scheduler.schedule_decode().seqs.empty(), "Decode before prefill");
-    require(scheduler.schedule_prefill().size() == 1, "Missing prefill");
+    require(scheduler.schedule_prefill("scheduler-test").at(0) == &a, "Exact-fit prompt was blocked");
     rejects([&] { scheduler.add_sequence(a); });
+    Sequence waiting(2, {1}, 1, 99);
+    scheduler.add_sequence(waiting);
+    require(scheduler.schedule_prefill("scheduler-test").empty(), "Expected temporary shortage");
     a.append_token(2);
     require(scheduler.schedule_decode().seqs.empty(), "Finished request scheduled");
-    require(scheduler.take_finished().size() == 1 && !scheduler.has_work(), "Cleanup failed");
+    require(scheduler.take_finished().at(0) == &a, "Cleanup failed");
+    blocks.free_sequence(a);
+    require(scheduler.schedule_prefill("scheduler-test").at(0) == &waiting,
+            "Waiting prompt did not resume after a block was released");
+    waiting.append_token(2);
+    require(scheduler.take_finished().at(0) == &waiting && !scheduler.has_work(), "Cleanup failed");
+    blocks.free_sequence(waiting);
+}
+
+static Tensor last_row(const Tensor& logits) {
+    const size_t vocab = logits.shape.at(1);
+    return {{logits.data.end() - vocab, logits.data.end()}, {1, vocab}};
+}
+
+static std::vector<float> shared_kv(const PagedKVCache& cache,
+                                    size_t first, size_t second) {
+    std::vector<float> values;
+    for (size_t layer = 0; layer < cache.num_layers(); ++layer)
+        for (size_t id : {first, second})
+            for (size_t slot = 0; slot < cache.block(); ++slot)
+                for (size_t head = 0; head < cache.num_kv_heads(); ++head)
+                    for (const float* row : {cache.k_ptr(layer, id, slot, head),
+                                             cache.v_ptr(layer, id, slot, head)})
+                        values.insert(values.end(), row, row + cache.head_dim());
+    return values;
+}
+
+static void test_shared_prefix_decode(Qwen3Model& model) {
+    constexpr size_t count = 8, block_size = 4;
+    const char* identity = "shared-prefix-test";
+    BlockManager blocks(count, block_size), reference_blocks(count, block_size);
+    PagedKVCache cache(QwenConfig::num_layers, count, block_size,
+                       QwenConfig::num_kv_heads, QwenConfig::head_dim);
+    PagedKVCache reference_cache(QwenConfig::num_layers, count, block_size,
+                                 QwenConfig::num_kv_heads, QwenConfig::head_dim);
+    ModelRunner runner(model, blocks, cache, identity);
+    Scheduler scheduler(blocks);
+    Sequence a(1, {1,2,3,4,5,6,7,8,9,10}, 4, -1);
+    Sequence b(2, {1,2,3,4,5,6,7,8,21,22}, 4, -1);
+    Sequence reference_a(3, a.tokens(), 4, -1), reference_b(4, b.tokens(), 4, -1);
+    scheduler.add_sequence(a);
+    scheduler.add_sequence(b);
+
+    const auto a_logits = runner.prefill(scheduler.schedule_prefill(identity)).at(0);
+    const size_t free_after_a = blocks.free_block_count();
+    const auto b_logits = runner.prefill(scheduler.schedule_prefill(identity)).at(0);
+    require(a.cached_tokens() == 0 && a_logits.shape.at(0) == 10, "A must compute 10 rows");
+    require(b.cached_tokens() == 8 && b_logits.shape.at(0) == 2, "B must reuse 8 and compute 2 rows");
+    require(blocks.free_block_count() + 1 == free_after_a, "B must allocate one private block");
+    const size_t first = a.block_table().at(0), second = a.block_table().at(1);
+    require(b.block_table().at(0) == first && b.block_table().at(1) == second &&
+            blocks.get_block(first).ref_count == 2 && blocks.get_block(second).ref_count == 2,
+            "Wrong shared blocks or reference counts");
+    const auto prefix = shared_kv(cache, first, second);
+
+    reference_blocks.allocate_sequence(reference_a);
+    reference_blocks.allocate_sequence(reference_b);
+    const auto expected_a = model.prefill(reference_a, reference_blocks, reference_cache);
+    const auto expected_b = model.prefill(reference_b, reference_blocks, reference_cache);
+    float worst = std::max(compare(last_row(a_logits), last_row(expected_a)),
+                           compare(last_row(b_logits), last_row(expected_b)));
+
+    // Leave A and B active together and feed the same tokens to their references.
+    for (int step = 0; step < 3; ++step) {
+        a.append_token(23 + step);
+        reference_a.append_token(23 + step);
+        b.append_token(26 + step);
+        reference_b.append_token(26 + step);
+
+        const size_t before = blocks.free_block_count();
+        const auto logits = runner.decode(scheduler.schedule_decode());
+        require(logits.size() == 2, "Expected both requests in decode batch");
+        worst = std::max(worst, compare(logits[0], model.decode(reference_a, reference_blocks, reference_cache)));
+        worst = std::max(worst, compare(logits[1], model.decode(reference_b, reference_blocks, reference_cache)));
+
+        const auto current = shared_kv(cache, first, second);
+        require(current.size() == prefix.size() &&
+                std::memcmp(current.data(), prefix.data(), prefix.size() * sizeof(float)) == 0,
+                "Decode modified shared KV");
+        const bool crossed_boundary = step == 2;
+        const size_t expected_slots = crossed_boundary ? 1 : 3 + step;
+        require(blocks.free_block_count() + (crossed_boundary ? 2 : 0) == before &&
+                a.block_table().size() == (crossed_boundary ? 4u : 3u) &&
+                b.block_table().size() == a.block_table().size(),
+                "Wrong allocation at decode boundary");
+        require(a.block_table().back() != b.block_table().back(), "Decode tails must be private");
+        for (const Sequence* seq : {&a, &b}) {
+            const auto& tail = blocks.get_block(seq->block_table().back());
+            require(tail.ref_count == 1 && tail.used_tokens == expected_slots, "Wrong tail ownership or occupancy");
+        }
+    }
+
+    a.append_token(29);
+    auto finished = scheduler.take_finished();
+    require(finished.size() == 1 && finished[0] == &a, "Expected A to finish first");
+    blocks.free_sequence(a);
+    require(blocks.get_block(first).ref_count == 1 && blocks.get_block(second).ref_count == 1,
+            "A's cleanup released B's shared blocks");
+    b.append_token(30);
+    finished = scheduler.take_finished();
+    require(finished.size() == 1 && finished[0] == &b, "Expected B to finish");
+    blocks.free_sequence(b);
+    reference_blocks.free_sequence(reference_a);
+    reference_blocks.free_sequence(reference_b);
+    require(!scheduler.has_work() && blocks.free_block_count() == count &&
+            reference_blocks.free_block_count() == count, "Shared-prefix cleanup leaked blocks");
+    for (size_t id = 0; id < count; ++id)
+        require(blocks.get_block(id).ref_count == 0, "Block retains an owner");
+    std::cout << "PASS: shared prefix decode through block boundary, worst_max_diff=" << worst << '\n';
 }
 
 int main() {
@@ -98,8 +219,12 @@ int main() {
                            QwenConfig::num_kv_heads, QwenConfig::head_dim);
         PagedKVCache reference_cache(QwenConfig::num_layers, count, block_size,
                                      QwenConfig::num_kv_heads, QwenConfig::head_dim);
-        ModelRunner runner(model, blocks, cache);
+        ModelRunner runner(model, blocks, cache,
+                           "qwen3-0.6b:weights:fp32:rope-default:v1");
         require(runner.decode(BatchDecode{}).empty(), "Empty runner batch must be a no-op");
+
+        Sequence unallocated(9, {1}, 1, -1);
+        rejects([&] { model.prefill(unallocated, blocks, cache); });
 
         std::vector<Sequence> sequences, references;
         sequences.reserve(3);
@@ -115,11 +240,15 @@ int main() {
             references.emplace_back(i + 100, prompt, limit, -1);
         }
         std::vector<Tensor> prefill(3), reference_prefill(3);
-        for (size_t i = 0; i < 3; ++i)
+        for (size_t i = 0; i < 3; ++i) {
+            blocks.allocate_sequence(sequences[i]);
             prefill[i] = model.prefill(sequences[i], blocks, cache);
+        }
         // Reverse allocation order to give the reference different physical blocks.
-        for (size_t i = 3; i-- > 0;)
+        for (size_t i = 3; i-- > 0;) {
+            reference_blocks.allocate_sequence(references[i]);
             reference_prefill[i] = model.prefill(references[i], reference_blocks, reference_cache);
+        }
         std::vector<Sequence*> all{&sequences[0], &sequences[1], &sequences[2]};
         for (size_t i = 0; i < 3; ++i) {
             compare(prefill[i], reference_prefill[i]);
@@ -136,6 +265,11 @@ int main() {
         rejects_unchanged(BatchDecode{});
         rejects_unchanged(BatchDecode{{all[0], nullptr}});
         rejects_unchanged(BatchDecode{{all[0], all[0]}});
+        // Match row zero's pending position while aliasing its writable block.
+        Sequence aliased_tail(11, {sequences[0].tokens().front()}, 5, -1);
+        aliased_tail.append_token(sequences[0].last_token());
+        aliased_tail.block_table() = sequences[0].block_table();
+        rejects_unchanged(BatchDecode{{all[0], &aliased_tail}});
         Sequence fresh(9, {1}, 5, -1);
         fresh.append_token(2);
         rejects_unchanged(BatchDecode{{all[0], &fresh}});
@@ -202,6 +336,7 @@ int main() {
         require(blocks.free_block_count() == count && reference_blocks.free_block_count() == count,
                 "KV blocks leaked");
         std::cout << "PASS: batched decode parity, reordered/shrinking batches, block growth and cleanup\n";
+        test_shared_prefix_decode(model);
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << "\n";
         return 1;

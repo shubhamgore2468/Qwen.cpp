@@ -44,6 +44,8 @@ class Qwen3Model {
         bool is_prefill
         );
 
+    // Reserve the prompt with allocate_sequence() before prefill.
+    // For prefix reuse, set cached_tokens to the count returned by allocation.
     Tensor prefill(
         Sequence& seq,
         BlockManager& blocks,

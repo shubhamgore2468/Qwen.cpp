@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <stdexcept>
 
+#define ACCELERATE_NEW_LAPACK
+#include <Accelerate/Accelerate.h>
+
 Tensor linear(const Tensor& x, const Tensor& w){
   size_t M = x.shape[0];
   size_t K = x.shape[1];
@@ -13,17 +16,19 @@ Tensor linear(const Tensor& x, const Tensor& w){
   Tensor out;
   out.shape = {M, N};
   out.data.resize(M * N, 0.0f);
+  
+  cblas_sgemm(
+      CblasRowMajor,
+      CblasNoTrans,
+      CblasTrans,
+      M, N, K,
+      1.0f,
+      x.data.data(), K,
+      w.data.data(), K,
+      0.0f,
+      out.data.data(), N
+      );
 
-  for(size_t m = 0; m<M; ++m){
-    for(size_t n = 0; n<N; ++n){
-      float sum = 0.0f;
-      for(size_t k = 0; k<K; ++k){
-        sum += x.data[m * K + k] * w.data[n * K + k];
-      }
-
-    out.data[m * N + n] = sum;
-    }
-  }
   return out;
 
 }

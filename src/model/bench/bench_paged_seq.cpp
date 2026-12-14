@@ -57,12 +57,13 @@ int main() {
       QwenConfig::num_kv_heads,
       QwenConfig::head_dim);
   Sequence seq(0, prompt_ids, max_new_tokens, eos_token_id);
-  seq.set_status(SequenceStatus::RUNNING);
 
   std::cout << "prompt_tokens," << prompt_ids.size() << "\n";
   std::cout << "step,seq_len,latency_ms\n";
 
   const auto prefill_start = std::chrono::high_resolution_clock::now();
+  blocks.allocate_sequence(seq);
+  seq.set_status(SequenceStatus::RUNNING);
   Tensor logits = model.prefill(seq, blocks, cache);
   const auto prefill_end = std::chrono::high_resolution_clock::now();
   const double prefill_ms = std::chrono::duration<double, std::milli>(

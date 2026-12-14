@@ -54,8 +54,9 @@ static Result run(
     BlockManager blocks(num_blocks, block_size);
     PagedKVCache cache(QwenConfig::num_layers, num_blocks, block_size,
                        QwenConfig::num_kv_heads, QwenConfig::head_dim);
-    ModelRunner runner(model, blocks, cache);
-    Scheduler scheduler;
+    const char* cache_identity = "qwen3-0.6b:weights:fp32:rope-default:v1";
+    ModelRunner runner(model, blocks, cache, cache_identity);
+    Scheduler scheduler(blocks);
     std::vector<Sequence> sequences;
     sequences.reserve(requests);
     for (size_t i = 0; i < requests; ++i) {
@@ -101,7 +102,7 @@ static Result run(
         }
         release_finished();
 
-        const auto prefill = scheduler.schedule_prefill();
+        const auto prefill = scheduler.schedule_prefill(cache_identity);
         if (!prefill.empty()) {
             const auto start = Clock::now();
             const auto logits = runner.prefill(prefill);

@@ -1,3 +1,41 @@
+# Block manager ownership test
+
+No model weights are required. Run from the project root:
+
+```bash
+c++ -std=c++17 -O1 -g -Wall -Wextra -pedantic \
+  -fsanitize=address,undefined \
+  src/model/bench/test_block_manager.cpp src/kv/block_manager.cpp \
+  src/engine/sequence.cpp -Isrc/model/src -Isrc/engine -Isrc/kv \
+  -o /tmp/test_block_manager && /tmp/test_block_manager
+```
+
+Checks reference lifetimes, full-block sharing, divergent private tails,
+simulated cache ownership and eviction, invalid attachments, capacity failures,
+block boundaries, active/inactive cache hits, token mismatches, identity
+isolation, suffix allocation, rollback, and recycling. These are allocator metadata tests, not
+end-to-end prefix-cache tests.
+
+`used_tokens` means reserved slots. Publication must follow successful K/V
+computation in every layer. Published blocks remain indexed at zero references
+and are reclaimed when normal allocation needs their storage.
+`attach_shared_block()` appends full blocks to a fresh waiting sequence; it
+does not check token identity or compute K/V. `allocate_sequence()` reserves
+missing blocks after an optional full attached prefix.
+
+`allocate_sequence( seq, identity )` performs chained-hash lookup, exact block-token
+verification, attachment, and suffix allocation for a fresh waiting sequence.
+It returns the reused token count and rolls back request ownership on failure.
+The prototype accepts the risk of a collision in an earlier prefix hash;
+it does not store entire prefixes. Model/KV identity participates in hashing.
+Do not feed these shared blocks through ordinary full-prompt prefill, which
+would overwrite them. The runner does not call this allocation path yet.
+
+Runtime prefix reuse still needs suffix-only prefill, admission integration,
+and batched decode validation that permits shared read-only prefix blocks.
+An exact full-prompt hit also needs a strategy for producing next-token logits:
+K/V alone does not store them.
+
 # Direct paged attention parity test
 
 This test needs no model weights. Run from the project root:
@@ -92,3 +130,47 @@ filled rounds at the beginning and end of each three-request run.
 The benchmark verifies matching generated token histories across every case
 and repeat, the requested generation limits, and complete block cleanup.
 See `result.md` at the project root for recorded measurements.
+
+# Engine benchmark
+
+Build from the project root on macOS with zsh or bash, then run with weights in `weights/`.
+
+```bash
+c++ -O3 -std=c++17 -Wall -Wextra src/model/bench/bench_engine.cpp src/model/src/{model,ops,weight_loader}.cpp src/kv/{paged_kv_cache,block_manager}.cpp src/engine/{sequence,scheduler,model_runner}.cpp -Isrc/model/src -Isrc/kv -Isrc/engine -framework Accelerate -o bench_engine
+./bench_engine 3 | tee -a profile_results.txt
+```
+
+The optional argument sets measured repeats per workload (default 3).
+Use 1 for a smoke test. Run on an idle machine and keep the build flags and
+power settings consistent. When using a pipeline in automation, enable
+`set -o pipefail` to propagate errors.
+
+The model loads once. After one warmup, each case starts with a fresh KV pool.
+Synthetic token IDs and fixed generation lengths keep work comparable across
+runs. All requests in a case arrive together. Only the shared-prefix case
+deliberately reuses prompt blocks. The loop follows main.cpp's decode, cleanup,
+prefill, cleanup order. It measures the engine from enqueue to final cleanup,
+excluding tokenization, network I/O, printing, model loading and pool creation.
+
+- TTFT and time to last token start at burst arrival and end at the first
+  and final sampled token respectively. Queue time ends just before runner
+  prefill, including admission and block allocation.
+- ITL pools gaps between successive sampled tokens of the same request.
+  TPOT averages those gaps per request. For each metric, n counts observations
+  across repeats. Percentiles use nearest rank. Small runs only check behavior.
+  With fewer than 100 observations p99 equals the maximum.
+- Output tokens/s includes the first token, using total wall time. Decode
+  tokens/s uses only tokens after the first and time inside runner.decode.
+  Prefill tokens/s counts only uncached input tokens over runner.prefill time.
+- Scheduler samples include empty polls. Cleanup includes returning blocks.
+  Peak active blocks counts referenced blocks, excluding reusable cached blocks.
+- A separate instrumented replay reports named C++ operations for each phase.
+  Forward includes the operations beneath it. Percentages use total forward
+  time in that phase. Runner times in the first pass include cache publication
+  and output handling. The two passes have different overhead.
+- The benchmark checks token IDs against the first run and verifies all KV
+  blocks are released. It does not test correctness against a reference model.
+
+This is a local engine benchmark. For serving capacity, separately test the
+streaming endpoint with scheduled arrivals, representative text and output
+lengths, client-side timing, error counts and latency targets.

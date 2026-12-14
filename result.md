@@ -347,3 +347,293 @@ The three sequential prefills in this run took 3039.334, 2793.383, and 2841.492 
 - The current single-request median (473.699 ms/decode token) is close to the October 4 historical run (470.565 ms). Historical runs were taken at different times and are context, not controlled comparisons.
 - The batched implementation is a functioning shared forward pass, but `linear()` still traverses one token row at a time using scalar dot-product loops; attention is still per sequence. This offers limited cross-row weight reuse and helps explain why batching has not yet demonstrated increased aggregate throughput. No throughput optimization was made for this benchmark.
 - Near-flat latency over these short contexts does not imply O(1) decode complexity; attention still grows with context length.
+
+
+
+Loading weights; 3 repeats, no separate warmup, fresh pools per case
+prompt_tokens=33 max_new_tokens=20 block_size=16 num_blocks=128
+START repeat=1 mode=single
+PREFILL repeat=1 mode=single request=0 reused_tokens=0 computed_rows=33 blocks_in_use=3
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+1,single,0,prefill,1,33,33,15334.947
+1,single,1,decode,1,34,34,491.452
+1,single,2,decode,1,35,35,461.403
+1,single,3,decode,1,36,36,463.192
+1,single,4,decode,1,37,37,464.983
+1,single,5,decode,1,38,38,464.476
+1,single,6,decode,1,39,39,463.980
+1,single,7,decode,1,40,40,462.277
+1,single,8,decode,1,41,41,473.400
+1,single,9,decode,1,42,42,459.457
+1,single,10,decode,1,43,43,458.980
+1,single,11,decode,1,44,44,459.290
+1,single,12,decode,1,45,45,459.311
+1,single,13,decode,1,46,46,459.056
+1,single,14,decode,1,47,47,459.034
+1,single,15,decode,1,48,48,458.979
+1,single,16,decode,1,49,49,504.290
+1,single,17,decode,1,50,50,646.351
+1,single,18,decode,1,51,51,1385.282
+1,single,19,decode,1,52,52,1266.542
+SUMMARY repeat=1 mode=single prefill_ms=15334.947 decode_ms=10761.736 model_total_ms=26096.683 wall_ms=26098.322 decode_rounds=19 decode_tokens=19 avg_round_ms=566.407 amortized_ms_per_decode_token=566.407 decode_tokens_per_sec=1.766 generated=20 wall_generated_tokens_per_sec=0.766 peak_blocks=4 free_blocks_after=128
+START repeat=1 mode=no_reuse3
+PREFILL repeat=1 mode=no_reuse3 request=0 reused_tokens=0 computed_rows=33 blocks_in_use=3
+PREFILL repeat=1 mode=no_reuse3 request=1 reused_tokens=0 computed_rows=33 blocks_in_use=6
+PREFILL repeat=1 mode=no_reuse3 request=2 reused_tokens=0 computed_rows=33 blocks_in_use=9
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+1,no_reuse3,0,prefill,1,33,33,17052.065
+1,no_reuse3,1,decode,1,34,34,647.103
+1,no_reuse3,2,prefill,1,33,33,15398.626
+1,no_reuse3,3,decode,2,34,35,994.593
+1,no_reuse3,4,prefill,1,33,33,15281.850
+1,no_reuse3,5,decode,3,34,36,1421.744
+1,no_reuse3,6,decode,3,35,37,1390.429
+1,no_reuse3,7,decode,3,36,38,1388.615
+1,no_reuse3,8,decode,3,37,39,1389.335
+1,no_reuse3,9,decode,3,38,40,1397.285
+1,no_reuse3,10,decode,3,39,41,1391.120
+1,no_reuse3,11,decode,3,40,42,1410.155
+1,no_reuse3,12,decode,3,41,43,1394.993
+1,no_reuse3,13,decode,3,42,44,1399.218
+1,no_reuse3,14,decode,3,43,45,1390.038
+1,no_reuse3,15,decode,3,44,46,1411.802
+1,no_reuse3,16,decode,3,45,47,1399.949
+1,no_reuse3,17,decode,3,46,48,1397.565
+1,no_reuse3,18,decode,3,47,49,1402.571
+1,no_reuse3,19,decode,3,48,50,1402.248
+1,no_reuse3,20,decode,3,49,51,1388.051
+1,no_reuse3,21,decode,3,50,52,1387.504
+1,no_reuse3,22,decode,2,51,52,932.417
+1,no_reuse3,23,decode,1,52,52,465.078
+SUMMARY repeat=1 mode=no_reuse3 prefill_ms=47732.541 decode_ms=26801.816 model_total_ms=74534.356 wall_ms=74538.425 decode_rounds=21 decode_tokens=57 avg_round_ms=1276.277 amortized_ms_per_decode_token=470.207 decode_tokens_per_sec=2.127 generated=60 wall_generated_tokens_per_sec=0.805 peak_blocks=12 free_blocks_after=128
+START repeat=1 mode=reuse3
+PREFILL repeat=1 mode=reuse3 request=0 reused_tokens=0 computed_rows=33 blocks_in_use=3
+PREFILL repeat=1 mode=reuse3 request=1 reused_tokens=32 computed_rows=1 blocks_in_use=4
+PREFILL repeat=1 mode=reuse3 request=2 reused_tokens=32 computed_rows=1 blocks_in_use=5
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+1,reuse3,0,prefill,1,33,33,15503.985
+1,reuse3,1,decode,1,34,34,494.446
+1,reuse3,2,prefill,1,33,33,469.991
+1,reuse3,3,decode,2,34,35,933.009
+1,reuse3,4,prefill,1,33,33,459.831
+1,reuse3,5,decode,3,34,36,1393.238
+1,reuse3,6,decode,3,35,37,1391.954
+1,reuse3,7,decode,3,36,38,1387.732
+1,reuse3,8,decode,3,37,39,1419.339
+1,reuse3,9,decode,3,38,40,1412.899
+1,reuse3,10,decode,3,39,41,1410.555
+1,reuse3,11,decode,3,40,42,1410.152
+1,reuse3,12,decode,3,41,43,1398.941
+1,reuse3,13,decode,3,42,44,1391.209
+1,reuse3,14,decode,3,43,45,1397.841
+1,reuse3,15,decode,3,44,46,1389.679
+1,reuse3,16,decode,3,45,47,1388.288
+1,reuse3,17,decode,3,46,48,1394.015
+1,reuse3,18,decode,3,47,49,1402.302
+1,reuse3,19,decode,3,48,50,1402.537
+1,reuse3,20,decode,3,49,51,1398.814
+1,reuse3,21,decode,3,50,52,1787.304
+1,reuse3,22,decode,2,51,52,1154.914
+1,reuse3,23,decode,1,52,52,695.656
+SUMMARY repeat=1 mode=reuse3 prefill_ms=16433.807 decode_ms=27454.823 model_total_ms=43888.630 wall_ms=43893.551 decode_rounds=21 decode_tokens=57 avg_round_ms=1307.373 amortized_ms_per_decode_token=481.664 decode_tokens_per_sec=2.076 generated=60 wall_generated_tokens_per_sec=1.367 peak_blocks=8 free_blocks_after=128
+START repeat=2 mode=reuse3
+PREFILL repeat=2 mode=reuse3 request=0 reused_tokens=0 computed_rows=33 blocks_in_use=3
+PREFILL repeat=2 mode=reuse3 request=1 reused_tokens=32 computed_rows=1 blocks_in_use=4
+PREFILL repeat=2 mode=reuse3 request=2 reused_tokens=32 computed_rows=1 blocks_in_use=5
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+2,reuse3,0,prefill,1,33,33,16016.475
+2,reuse3,1,decode,1,34,34,776.462
+2,reuse3,2,prefill,1,33,33,514.746
+2,reuse3,3,decode,2,34,35,969.308
+2,reuse3,4,prefill,1,33,33,496.686
+2,reuse3,5,decode,3,34,36,1399.769
+2,reuse3,6,decode,3,35,37,1482.321
+2,reuse3,7,decode,3,36,38,1418.896
+2,reuse3,8,decode,3,37,39,1397.274
+2,reuse3,9,decode,3,38,40,1603.573
+2,reuse3,10,decode,3,39,41,1866.596
+2,reuse3,11,decode,3,40,42,1530.603
+2,reuse3,12,decode,3,41,43,1437.543
+2,reuse3,13,decode,3,42,44,1438.770
+2,reuse3,14,decode,3,43,45,1434.654
+2,reuse3,15,decode,3,44,46,1439.537
+2,reuse3,16,decode,3,45,47,1411.120
+2,reuse3,17,decode,3,46,48,1406.802
+2,reuse3,18,decode,3,47,49,1430.415
+2,reuse3,19,decode,3,48,50,1403.431
+2,reuse3,20,decode,3,49,51,1446.988
+2,reuse3,21,decode,3,50,52,1439.707
+2,reuse3,22,decode,2,51,52,967.210
+2,reuse3,23,decode,1,52,52,644.282
+SUMMARY repeat=2 mode=reuse3 prefill_ms=17027.907 decode_ms=28345.260 model_total_ms=45373.167 wall_ms=45377.370 decode_rounds=21 decode_tokens=57 avg_round_ms=1349.774 amortized_ms_per_decode_token=497.285 decode_tokens_per_sec=2.011 generated=60 wall_generated_tokens_per_sec=1.322 peak_blocks=8 free_blocks_after=128
+START repeat=2 mode=single
+PREFILL repeat=2 mode=single request=0 reused_tokens=0 computed_rows=33 blocks_in_use=3
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+2,single,0,prefill,1,33,33,15680.174
+2,single,1,decode,1,34,34,572.039
+2,single,2,decode,1,35,35,495.051
+2,single,3,decode,1,36,36,472.348
+2,single,4,decode,1,37,37,523.909
+2,single,5,decode,1,38,38,469.344
+2,single,6,decode,1,39,39,459.309
+2,single,7,decode,1,40,40,463.193
+2,single,8,decode,1,41,41,459.623
+2,single,9,decode,1,42,42,458.761
+2,single,10,decode,1,43,43,459.156
+2,single,11,decode,1,44,44,459.126
+2,single,12,decode,1,45,45,459.301
+2,single,13,decode,1,46,46,467.173
+2,single,14,decode,1,47,47,461.762
+2,single,15,decode,1,48,48,462.973
+2,single,16,decode,1,49,49,489.715
+2,single,17,decode,1,50,50,464.580
+2,single,18,decode,1,51,51,471.981
+2,single,19,decode,1,52,52,459.700
+SUMMARY repeat=2 mode=single prefill_ms=15680.174 decode_ms=9029.042 model_total_ms=24709.216 wall_ms=24710.699 decode_rounds=19 decode_tokens=19 avg_round_ms=475.213 amortized_ms_per_decode_token=475.213 decode_tokens_per_sec=2.104 generated=20 wall_generated_tokens_per_sec=0.809 peak_blocks=4 free_blocks_after=128
+START repeat=2 mode=no_reuse3
+PREFILL repeat=2 mode=no_reuse3 request=0 reused_tokens=0 computed_rows=33 blocks_in_use=3
+PREFILL repeat=2 mode=no_reuse3 request=1 reused_tokens=0 computed_rows=33 blocks_in_use=6
+PREFILL repeat=2 mode=no_reuse3 request=2 reused_tokens=0 computed_rows=33 blocks_in_use=9
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+2,no_reuse3,0,prefill,1,33,33,16138.318
+2,no_reuse3,1,decode,1,34,34,659.397
+2,no_reuse3,2,prefill,1,33,33,16295.876
+2,no_reuse3,3,decode,2,34,35,1467.857
+2,no_reuse3,4,prefill,1,33,33,15587.778
+2,no_reuse3,5,decode,3,34,36,1597.617
+2,no_reuse3,6,decode,3,35,37,1428.865
+2,no_reuse3,7,decode,3,36,38,1434.088
+2,no_reuse3,8,decode,3,37,39,1423.193
+2,no_reuse3,9,decode,3,38,40,1404.065
+2,no_reuse3,10,decode,3,39,41,1419.048
+2,no_reuse3,11,decode,3,40,42,1410.122
+2,no_reuse3,12,decode,3,41,43,1406.355
+2,no_reuse3,13,decode,3,42,44,1403.333
+2,no_reuse3,14,decode,3,43,45,1405.473
+2,no_reuse3,15,decode,3,44,46,1406.842
+2,no_reuse3,16,decode,3,45,47,1425.054
+2,no_reuse3,17,decode,3,46,48,1399.032
+2,no_reuse3,18,decode,3,47,49,1405.199
+2,no_reuse3,19,decode,3,48,50,1393.385
+2,no_reuse3,20,decode,3,49,51,1395.087
+2,no_reuse3,21,decode,3,50,52,1394.722
+2,no_reuse3,22,decode,2,51,52,930.081
+2,no_reuse3,23,decode,1,52,52,459.802
+SUMMARY repeat=2 mode=no_reuse3 prefill_ms=48021.973 decode_ms=27668.618 model_total_ms=75690.591 wall_ms=75694.726 decode_rounds=21 decode_tokens=57 avg_round_ms=1317.553 amortized_ms_per_decode_token=485.414 decode_tokens_per_sec=2.060 generated=60 wall_generated_tokens_per_sec=0.793 peak_blocks=12 free_blocks_after=128
+START repeat=3 mode=no_reuse3
+PREFILL repeat=3 mode=no_reuse3 request=0 reused_tokens=0 computed_rows=33 blocks_in_use=3
+PREFILL repeat=3 mode=no_reuse3 request=1 reused_tokens=0 computed_rows=33 blocks_in_use=6
+PREFILL repeat=3 mode=no_reuse3 request=2 reused_tokens=0 computed_rows=33 blocks_in_use=9
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+3,no_reuse3,0,prefill,1,33,33,15377.494
+3,no_reuse3,1,decode,1,34,34,477.155
+3,no_reuse3,2,prefill,1,33,33,15208.927
+3,no_reuse3,3,decode,2,34,35,927.704
+3,no_reuse3,4,prefill,1,33,33,15270.654
+3,no_reuse3,5,decode,3,34,36,1428.926
+3,no_reuse3,6,decode,3,35,37,1437.711
+3,no_reuse3,7,decode,3,36,38,1416.196
+3,no_reuse3,8,decode,3,37,39,1386.748
+3,no_reuse3,9,decode,3,38,40,1401.276
+3,no_reuse3,10,decode,3,39,41,1392.267
+3,no_reuse3,11,decode,3,40,42,1393.627
+3,no_reuse3,12,decode,3,41,43,1406.531
+3,no_reuse3,13,decode,3,42,44,1395.263
+3,no_reuse3,14,decode,3,43,45,1389.968
+3,no_reuse3,15,decode,3,44,46,1391.236
+3,no_reuse3,16,decode,3,45,47,1406.263
+3,no_reuse3,17,decode,3,46,48,1403.917
+3,no_reuse3,18,decode,3,47,49,1410.613
+3,no_reuse3,19,decode,3,48,50,1414.776
+3,no_reuse3,20,decode,3,49,51,1397.327
+3,no_reuse3,21,decode,3,50,52,1391.028
+3,no_reuse3,22,decode,2,51,52,935.708
+3,no_reuse3,23,decode,1,52,52,470.728
+SUMMARY repeat=3 mode=no_reuse3 prefill_ms=45857.075 decode_ms=26674.969 model_total_ms=72532.044 wall_ms=72536.061 decode_rounds=21 decode_tokens=57 avg_round_ms=1270.237 amortized_ms_per_decode_token=467.982 decode_tokens_per_sec=2.137 generated=60 wall_generated_tokens_per_sec=0.827 peak_blocks=12 free_blocks_after=128
+START repeat=3 mode=reuse3
+PREFILL repeat=3 mode=reuse3 request=0 reused_tokens=0 computed_rows=33 blocks_in_use=3
+PREFILL repeat=3 mode=reuse3 request=1 reused_tokens=32 computed_rows=1 blocks_in_use=4
+PREFILL repeat=3 mode=reuse3 request=2 reused_tokens=32 computed_rows=1 blocks_in_use=5
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+3,reuse3,0,prefill,1,33,33,16599.334
+3,reuse3,1,decode,1,34,34,740.266
+3,reuse3,2,prefill,1,33,33,509.541
+3,reuse3,3,decode,2,34,35,1059.168
+3,reuse3,4,prefill,1,33,33,492.026
+3,reuse3,5,decode,3,34,36,1393.279
+3,reuse3,6,decode,3,35,37,1389.831
+3,reuse3,7,decode,3,36,38,1413.787
+3,reuse3,8,decode,3,37,39,1456.764
+3,reuse3,9,decode,3,38,40,1429.818
+3,reuse3,10,decode,3,39,41,1401.459
+3,reuse3,11,decode,3,40,42,1393.901
+3,reuse3,12,decode,3,41,43,1406.597
+3,reuse3,13,decode,3,42,44,1395.647
+3,reuse3,14,decode,3,43,45,1432.446
+3,reuse3,15,decode,3,44,46,1547.601
+3,reuse3,16,decode,3,45,47,1466.669
+3,reuse3,17,decode,3,46,48,1405.109
+3,reuse3,18,decode,3,47,49,1388.583
+3,reuse3,19,decode,3,48,50,1400.191
+3,reuse3,20,decode,3,49,51,1431.512
+3,reuse3,21,decode,3,50,52,1425.246
+3,reuse3,22,decode,2,51,52,938.152
+3,reuse3,23,decode,1,52,52,467.162
+SUMMARY repeat=3 mode=reuse3 prefill_ms=17600.901 decode_ms=27383.188 model_total_ms=44984.088 wall_ms=44988.278 decode_rounds=21 decode_tokens=57 avg_round_ms=1303.961 amortized_ms_per_decode_token=480.407 decode_tokens_per_sec=2.082 generated=60 wall_generated_tokens_per_sec=1.334 peak_blocks=8 free_blocks_after=128
+START repeat=3 mode=single
+PREFILL repeat=3 mode=single request=0 reused_tokens=0 computed_rows=33 blocks_in_use=3
+repeat,mode,event,phase,active,min_seq_len,max_seq_len,latency_ms
+3,single,0,prefill,1,33,33,16239.182
+3,single,1,decode,1,34,34,3921.350
+3,single,2,decode,1,35,35,862.132
+3,single,3,decode,1,36,36,569.180
+3,single,4,decode,1,37,37,563.497
+3,single,5,decode,1,38,38,550.231
+3,single,6,decode,1,39,39,550.950
+3,single,7,decode,1,40,40,602.284
+3,single,8,decode,1,41,41,618.411
+3,single,9,decode,1,42,42,603.925
+3,single,10,decode,1,43,43,562.834
+3,single,11,decode,1,44,44,502.768
+3,single,12,decode,1,45,45,476.542
+3,single,13,decode,1,46,46,482.943
+3,single,14,decode,1,47,47,462.510
+3,single,15,decode,1,48,48,460.286
+3,single,16,decode,1,49,49,463.021
+3,single,17,decode,1,50,50,469.188
+3,single,18,decode,1,51,51,469.089
+3,single,19,decode,1,52,52,483.241
+SUMMARY repeat=3 mode=single prefill_ms=16239.182 decode_ms=13674.381 model_total_ms=29913.563 wall_ms=29915.336 decode_rounds=19 decode_tokens=19 avg_round_ms=719.704 amortized_ms_per_decode_token=719.704 decode_tokens_per_sec=1.389 generated=20 wall_generated_tokens_per_sec=0.669 peak_blocks=4 free_blocks_after=128
+MEDIAN mode=single prefill_ms=15680.174 decode_ms=10761.736 model_total_ms=26096.683 wall_ms=26098.322 avg_round_ms=566.407 amortized_ms_per_decode_token=566.407 decode_tokens_per_sec=1.766
+MEDIAN mode=no_reuse3 prefill_ms=47732.541 decode_ms=26801.816 model_total_ms=74534.356 wall_ms=74538.425 avg_round_ms=1276.277 amortized_ms_per_decode_token=470.207 decode_tokens_per_sec=2.127
+MEDIAN mode=reuse3 prefill_ms=17027.907 decode_ms=27454.823 model_total_ms=44984.088 wall_ms=44988.278 avg_round_ms=1307.373 amortized_ms_per_decode_token=481.664 decode_tokens_per_sec=2.076
+PASS: identical generated tokens across all modes/repeats; all blocks released
+
+---
+
+# Shared-prefix cache benchmark
+
+Date: 2026-12-06
+
+Source: `src/model/bench/bench_prefix_cache.cpp`.
+
+## Method
+
+- Three requests use the same 33-token prompt, 20 generated tokens, 128 KV blocks, and block size 16.
+- `no_reuse3` disables prefix lookup. `reuse3` enables it. Both use batched decode and publish completed blocks.
+- Three repeats run in rotated order. Generated token histories must match and all blocks must be released.
+
+## Median of three repeats
+
+| mode | prefill total ms | decode total ms | model total ms | engine wall ms | amortized decode ms/token | decode tokens/sec |
+|---|---:|---:|---:|---:|---:|---:|
+| single | 16136.784 | 12034.228 | 28171.012 | 28172.899 | 633.380 | 1.579 |
+| no_reuse3 | 47342.651 | 28217.927 | 74670.918 | 74675.100 | 495.051 | 2.020 |
+| reuse3 | 16755.558 | 27409.771 | 44165.329 | 44169.484 | 480.873 | 2.080 |
+
+## Results
+
+- At the third request's admission, the no-reuse run used 9 blocks and the reuse run used 5. Requests B and C each reused 32 prompt tokens and computed one prefill row, versus 33 rows each without reuse.
+- Three-request aggregate prefill time fell by 64.6% (47.34 s to 16.76 s), a 2.83x improvement.
+- Engine wall time fell by 40.9% (74.68 s to 44.17 s), a 1.69x improvement.
+- All modes and repeats produced identical generated tokens, and all KV blocks were released.
