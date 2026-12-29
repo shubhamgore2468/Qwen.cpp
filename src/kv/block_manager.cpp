@@ -1,131 +1,142 @@
 #include "block_manager.h"
+#include "engine/sequence.h"
 #include <algorithm>
+#include <alloca.h>
+#include <cstddef>
+#include <filesystem>
+#include <limits.h>
 #include <limits>
 #include <stdexcept>
 #include <unordered_set>
 #include <utility>
 
-BlockManager::BlockManager(size_t num_blocks, size_t block_size)
-    : block_size_(block_size) {
-  if (block_size_ == 0)
-    throw std::runtime_error("BlockManager: block size must be non-zero");
+BlockManager::BlockManager( size_t num_blocks, size_t block_size) : block_size_(block_size) {
+
+  if(block_size == 0) throw std::runtime_error("Incorrect block size");
 
   blocks_.resize(num_blocks);
-  // Releasing a block must never need to allocate memory.
+  // Releasing a block must not allocate memory.
   free_blocks_.reserve(num_blocks);
   cached_free_blocks_.reserve(num_blocks);
-
-  for (size_t i = 0; i < num_blocks; ++i) {
-    blocks_[i].id = i;
-
-    free_blocks_.push_back(num_blocks - 1 - i);
-  }
+  for (size_t i = num_blocks; i > 0; --i)
+    free_blocks_.push_back(i - 1);
 }
 
-size_t BlockManager::allocate_block() {
-  auto& available = free_blocks_.empty() ? cached_free_blocks_ : free_blocks_;
-  if (available.empty()) {
-    throw std::runtime_error("No free KV blocks");
-  }
+// Prefill:; reuse a prefix, then reserve private blocks for remaining tokens.
+size_t BlockManager::allocate_sequence(Sequence& seq, std::string_view identity) {
+  auto& table = seq.block_table();
 
-  const size_t id = available.back();
-  KVBlock &block = blocks_[id];
+  const size_t original = table.size();
 
-  if (block.ref_count != 0) {
-    throw std::runtime_error("Free list contains allocated block");
-  }
+  validate_prompt_prefix( seq, original );
 
-  available.pop_back();
+  const size_t needed = 1 + (seq.prompt_length() - 1) / block_size_;
 
-  remove_prefix(id);
-  reset_block(id);
+  table.reserve(needed);
 
-  block.ref_count = 1;
+  try {
+    // Keep the last bock private so prefill produces next-token logits;
+    if (table.empty() && !identity.empty())
+      attach_cached_prefix(seq, identity, needed - 1 );
 
-  return id;
-}
+    const size_t cached_tokens = table.size() * block_size_;
 
-void BlockManager::free_block(size_t block_id) {
-  const KVBlock &block = get_block(block_id);
-  if (block.ref_count > 1)
-    throw std::runtime_error("BlockManager: block is still shared");
-  decref(block_id);
-}
+    if(needed - table.size() > free_block_count()) throw InsufficientBlocks();
 
-void BlockManager::incref(size_t block_id) {
-  KVBlock &block = get_block(block_id);
-  if (block.ref_count == 0) {
-    throw std::runtime_error("cannot incref a free block");
-  }
-  if (block.ref_count == std::numeric_limits<size_t>::max())
-    throw std::runtime_error("KV block reference count overflow");
-
-  ++block.ref_count;
-}
-
-void BlockManager::decref(size_t block_id) {
-
-  KVBlock& block = get_block(block_id);
-
-  if(block.ref_count == 0) {
-    throw std::runtime_error("Block already free");
-  }
-
-  --block.ref_count;
-
-  if(block.ref_count == 0){
-    if (block.prefix_hash) {
-      cached_free_blocks_.push_back(block_id);
-    } else {
-      reset_block(block_id);
-      free_blocks_.push_back(block_id);
+    while(table.size() < needed ){
+      const size_t remaining = seq.prompt_length() - table.size() * block_size_;
+      const size_t id = allocate_block();
+      blocks_[id].used_tokens = std::min( remaining, block_size_);
+      table.push_back(id);
     }
+
+    seq.set_cached_tokens(cached_tokens);
+    return cached_tokens;
+  } catch (...) {
+    while(table.size() > original) {
+      decref(table.back());
+      table.pop_back();
+    }
+    throw;
+  }
+}
+
+void BlockManager::append_slot( Sequence& seq) {
+
+  auto& table = seq.block_table();
+  if(seq.length() == 0) throw std::runtime_error("Cannot append to an empty sequence");
+
+  const size_t pos = seq.length() - 1;
+  const size_t logical = pos / block_size_;
+  const size_t slot = pos % block_size_;
+
+  if(logical == table.size() && slot == 0) {
+    table.reserve(table.size() + 1);
+    table.push_back(allocate_block());
+  }
+
+  if(logical >= table.size()) throw std::runtime_error("Missing earlier KV slots");
+
+  auto& block = get_block(table[logical]);
+  if(block.ref_count != 1) throw std::runtime_error("Decode requires a private block");
+
+  if( block.used_tokens != slot ) throw std::runtime_error("KV slot already reserved or skipped");
+
+  ++block.used_tokens;
+
+}
+
+void BlockManager::free_sequence( Sequence& seq) {
+  auto& table = seq.block_table();
+  for( size_t id: table)
+    decref(id);
+  table.clear();
+}
+
+
+void BlockManager::validate_prompt_prefix(
+    const Sequence& seq,
+    size_t prefix_blocks) const
+
+{
+
+  if(seq.status() != SequenceStatus::WAITING || seq.num_generated_tokens() != 0) throw std::runtime_error("Expected a sequence before prefill");
+
+  if (seq.prompt_length() == 0 || prefix_blocks > (seq.prompt_length() - 1) / block_size_ )
+    throw std::runtime_error("Prefill needs at least one uncached token");
+
+  for( size_t id: seq.block_table()) {
+    const auto& block = get_block(id);
+
+    if(block.ref_count == 0 || block.used_tokens != block_size_) throw std::runtime_error("Invalid attached prefix");
   }
 
 }
 
-void BlockManager::reset_block(size_t block_id) {
-    KVBlock& block = get_block(block_id);
-
-    block.prefix_hash.reset();
-    block.token_ids.clear();
-    block.used_tokens = 0;
-}
-
-void BlockManager::remove_prefix(size_t block_id) {
-  KVBlock& block = get_block(block_id);
-
-  if(!block.prefix_hash) return;
-
-  auto range = prefix_index_.equal_range(*block.prefix_hash);
-  for (auto it = range.first; it != range.second;) {
-    if (it->second == block_id)
-      it = prefix_index_.erase(it);
-    else
-      ++it;
-  }
-}
-
-void BlockManager::attach_block(
-    size_t block_id, Sequence& seq
+void BlockManager::attach_cached_prefix(
+    Sequence& seq,
+    std::string_view identity,
+    size_t limit
     ) {
-    
-    KVBlock& block = get_block(block_id);
-    auto& table = seq.block_table();
 
-    if (block.ref_count > 0 ) {
-      incref(block_id);
-    } else {
-      
-      auto it = std::find( cached_free_blocks_.begin(), cached_free_blocks_.end(), block_id);
+  std::optional<uint64_t> previous;
+  std::unordered_set<size_t> seen;
 
-      if (it == cached_free_blocks_.end()) throw std::runtime_error("Inactive block missing from free list");
+  for(size_t i = 0; i < limit; ++i) {
+    // Split prompt into blocks
+    const auto begin = seq.tokens().begin() + i * block_size_;
+    const std::vector<int> tokens(begin, begin + block_size_);
+    //compute hash
+    const auto hash = compute_prefix_hash(identity, previous, tokens);
+    const auto id = find_cached_block(hash, tokens);
 
-      cached_free_blocks_.erase(it);
-      block.ref_count = 1;
+    //break if no cached block or already exits
+    if(!id || !seen.insert(*id).second) break;
 
-    }
-    table.push_back(block_id);
+    attach_block(*id, seq);
+
+    previous = hash;
+  }
 
 }
 
@@ -163,171 +174,131 @@ void BlockManager::attach_shared_block(
   table.reserve(table.size() + 1);
 
   attach_block(block_id, seq);
-
 }
 
-size_t BlockManager::free_block_count() const { return free_blocks_.size() + cached_free_blocks_.size(); }
+void BlockManager::attach_block(
+    size_t id, Sequence& seq
+    ) {
+  auto& block = get_block(id);
+  // block is active
+  if(block.ref_count > 0) {
+    incref(id);
+  // block free but cached
+  } else {
+    //find block in cached free list
+    auto& cached = cached_free_blocks_;
+    auto it = std::find(cached.begin(), cached.end(), id);
 
-size_t BlockManager::total_block_count() const { return blocks_.size(); }
+    if(it == cached.end()) throw std::runtime_error("Cached block missing from free list");
 
-size_t BlockManager::block_size() const { return block_size_; }
-
-KVBlock &BlockManager::get_block(size_t id) {
-  if (id >= blocks_.size())
-    throw std::runtime_error("invalid block id");
-
-  return blocks_[id];
+    cached.erase(it);
+    block.ref_count = 1;
+  }
+  // add block to seq's table list
+  seq.block_table().push_back(id);
 }
 
-const KVBlock &BlockManager::get_block(size_t id) const {
-  if (id >= blocks_.size())
-    throw std::runtime_error("invalid block id");
 
-  return blocks_[id];
+size_t BlockManager::allocate_block() {
+  // Evict a cached prefix only when there are no blocks left
+  auto& available = free_blocks_.empty() ? cached_free_blocks_ : free_blocks_;
+
+  if(available.empty()) throw std::runtime_error("No free KV Blocks");
+
+  const size_t id = available.back();
+  // retrieve free block
+  auto& block = get_block(id);
+  // verify ref count
+  if(block.ref_count != 0) throw std::runtime_error("Free list contains an active block");
+
+  //return block to seq
+  available.pop_back();
+  reset_block(id);
+  block.ref_count = 1;
+  return id;
 }
 
-size_t BlockManager::allocate_sequence(Sequence &seq, std::string_view identity) {
-  const size_t needed = 1 + (seq.prompt_length() - 1) / block_size_;
-  validate_prompt_prefix(seq, needed);
+void BlockManager::free_block(size_t block_id) {
+  const KVBlock &block = get_block(block_id);
+  if (block.ref_count > 1)
+    throw std::runtime_error("BlockManager: block is still shared");
+  decref(block_id);
+}
 
-  auto &table = seq.block_table();
-  const size_t original_blocks = table.size();
-  table.reserve(needed);
-  try {
-    // Leave the final block private so prefill can produce next-token logits.
-    if (table.empty() && !identity.empty())
-      attach_cached_prefix(seq, identity, needed - 1);
+void BlockManager::incref(size_t id) {
+  auto& block = get_block(id);
 
-    const size_t cached_tokens = table.size() * block_size_;
-    allocate_prompt_suffix(seq, needed);
-    seq.set_cached_tokens(cached_tokens);
-    return cached_tokens;
-  } catch (...) {
-    // Preserve any blocks the caller attached before this allocation.
-    while (table.size() > original_blocks) {
-      decref(table.back());
-      table.pop_back();
+  if(block.ref_count == 0) throw std::runtime_error("Cannot incred a free block");
+
+  if(block.ref_count == std::numeric_limits<size_t>::max()) throw std::runtime_error("Block reference count overflow");
+
+  ++block.ref_count;
+}
+
+void BlockManager::decref(size_t id) {
+  auto& block = get_block(id);
+
+  if(block.ref_count == 0) throw std::runtime_error("Block already free");
+
+  --block.ref_count;
+
+  if(block.ref_count > 0) return;
+  if(block.prefix_hash){
+    cached_free_blocks_.push_back(id);
+  } else {
+    reset_block(id); free_blocks_.push_back(id);
+  }
+}
+
+void BlockManager::reset_block(size_t id) {
+  auto& block = get_block(id);
+
+  if(block.prefix_hash) {
+    auto [first, last] = prefix_index_.equal_range(*block.prefix_hash);
+
+    for(auto it = first; it != last; ++it) {
+      if ( it->second == id) {
+        prefix_index_.erase(it);
+        break;
+      }
     }
-    throw;
   }
+  block.prefix_hash.reset();
+  block.token_ids.clear();
+  block.used_tokens = 0;
 }
 
-void BlockManager::validate_prompt_prefix(const Sequence &seq, size_t needed) const {
-  if (seq.status() != SequenceStatus::WAITING || seq.num_generated_tokens() != 0)
-    throw std::runtime_error("Expected sequence before prefill");
-  if (seq.block_table().size() >= needed)
-    throw std::runtime_error("Shared prefix must leave a prompt token for prefill");
+void BlockManager::publish_completed(const Sequence& seq, std::string_view identity) {
 
-  for (size_t id : seq.block_table()) {
-    const KVBlock &block = get_block(id);
-    if (block.ref_count == 0 || block.used_tokens != block_size_)
-      throw std::runtime_error("Invalid attached prefix");
-  }
-}
-
-void BlockManager::attach_cached_prefix(Sequence &seq, std::string_view identity,
-                                        size_t max_blocks) {
+  const auto& table = seq.block_table();
+  const size_t full = seq.length() / block_size_;
   std::optional<uint64_t> previous;
-  std::unordered_set<size_t> attached_blocks;
-  for (size_t logical = 0; logical < max_blocks; ++logical) {
-    const auto begin = seq.tokens().begin() + logical * block_size_;
-    const std::vector<int> tokens(begin, begin + block_size_);
-    const uint64_t hash = compute_prefix_hash(identity, previous, tokens);
-    const auto id = find_cached_block(hash, tokens);
-    if (!id || !attached_blocks.insert(*id).second) break;
 
-    attach_block(*id, seq);
+  size_t first = full;
+
+  while ( first > 0 ) {
+    previous = get_block(table.at(first - 1)).prefix_hash;
+    if(previous)
+      break;
+    --first;
+  }
+
+  for(size_t i = first; i<full; ++i) {
+    const size_t id = table.at(i);
+    auto& block = get_block(id);
+
+    if(block.ref_count == 0 || block.used_tokens != block_size_) throw std::runtime_error("Invalid completed block");
+
+    const auto begin = seq.tokens().begin() + i * block_size_;
+    std::vector<int> tokens(begin, begin + block_size_);
+    const auto hash = compute_prefix_hash(identity, previous, tokens);
+
+    prefix_index_.emplace(hash, id);
+    block.token_ids = std::move(tokens);
+    block.prefix_hash = hash;
     previous = hash;
   }
 }
-
-void BlockManager::allocate_prompt_suffix(Sequence &seq, size_t needed) {
-  auto &table = seq.block_table();
-  if (needed - table.size() > free_block_count())
-    throw InsufficientBlocks();
-
-  for (size_t logical = table.size(); logical < needed; ++logical) {
-    const size_t id = allocate_block();
-    table.push_back(id);
-    const size_t remaining = seq.prompt_length() - logical * block_size_;
-    blocks_[id].used_tokens = std::min(block_size_, remaining);
-  }
-}
-
-void BlockManager::append_slot(Sequence &seq) {
-  if (seq.length() == 0)
-    throw std::runtime_error(
-        "BlockManager: cannot append slot to empty sequence");
-
-  const size_t position = seq.length() - 1;
-  const size_t logical_block = position / block_size_;
-  const size_t slot = position % block_size_;
-
-  if (logical_block > seq.block_table().size()) {
-    throw std::runtime_error("Missing earlier logical KV block");
-  }
-
-  if (logical_block == seq.block_table().size()) {
-    if (slot != 0) throw std::runtime_error("Missing earlier slots in KV block");
-
-    seq.block_table().reserve(seq.block_table().size() + 1);
-    size_t block_id = allocate_block();
-
-    seq.block_table().push_back(block_id);
-  }
-
-  const size_t phy_block = seq.block_table()[logical_block];
-
-  KVBlock &block = get_block(phy_block);
-  if (block.ref_count != 1)
-    throw std::runtime_error("Expected single owner KV block");
-
-  if (block.used_tokens != slot)
-    throw std::runtime_error("KV slot already reserved or skipped");
-
-  ++block.used_tokens;
-}
-
-void BlockManager::free_sequence(Sequence &seq) {
-  for (size_t block_id : seq.block_table()) {
-    decref(block_id);
-  }
-
-  seq.block_table().clear();
-}
-
-uint64_t BlockManager::compute_prefix_hash(
-      std::string_view cache_identity,
-      std::optional<uint64_t> previous_hash,
-      const std::vector<int>& token_ids
-    ){
-  uint64_t hash =  14695981039346656037ULL;
-  auto mix = [&](uint64_t value) {
-    for(unsigned i = 0; i<8; ++i) {
-      hash ^= value & 0xff;
-      hash *= 1099511628211ULL;
-      value >>= 8;
-    }
-  };
-
-  mix(cache_identity.size());
-  for(unsigned char c: cache_identity)
-    mix(c);
-
-  mix(previous_hash.has_value());
-  mix(previous_hash.value_or(0));
-
-  mix(token_ids.size());
-
-  for(int token : token_ids) {
-    if(token < 0) {
-      throw std::runtime_error("Negative token ID");
-    }
-    mix(static_cast<uint64_t>(token));
-  }
-  return hash;
-}
-
 
 bool BlockManager::matches_prefix(
     size_t block_id,
@@ -344,60 +315,61 @@ bool BlockManager::matches_prefix(
          block.token_ids == expected_tokens;
 }
 
-void BlockManager::publish_completed(
-    const Sequence& seq,
-    std::string_view identity
-    ) {
-
-  std::optional<uint64_t> previous;
-
-  const size_t full_blocks = seq.length() / block_size_;
-
-  size_t first = full_blocks;
-  while(first > 0) {
-    const auto& block = get_block(seq.block_table().at(first - 1 ));
-
-    if(block.prefix_hash){
-      previous = block.prefix_hash;
-      break;
-    }
-    --first;
-  }
-
-  for(size_t logical = first; logical < full_blocks; ++logical){
-    const size_t id = seq.block_table().at(logical);
-
-    KVBlock& block = get_block(id);
-
-    if(block.ref_count == 0 || block.used_tokens != block_size_)
-      throw std::runtime_error("Invalid completed block");
-    
-    const auto begin = seq.tokens().begin() + logical * block_size_;
-
-    std::vector<int> tokens(begin, begin + block_size_);
-
-    uint64_t hash = compute_prefix_hash( identity, previous, tokens );
-
-    block.token_ids = std::move(tokens);
-    prefix_index_.emplace(hash, id);
-    block.prefix_hash = hash;
-    previous = hash;
-
-  }
-
-}
-
 std::optional<size_t> BlockManager::find_cached_block(
     uint64_t hash,
     const std::vector<int>& tokens
     ) const {
-  
-  auto range = prefix_index_.equal_range(hash);
-
-  for(auto it = range.first; it != range.second; ++it) {
-    if (matches_prefix(it->second, hash, tokens))
+  auto [first, last] = prefix_index_.equal_range(hash);
+  for(auto it = first; it != last; ++it) {
+    if(matches_prefix(it->second, hash, tokens))
       return it->second;
   }
   return std::nullopt;
 }
 
+uint64_t BlockManager::compute_prefix_hash(
+    std::string_view identity,
+    std::optional<uint64_t> previous,
+    const std::vector<int>& tokens
+    ) {
+
+  uint64_t hash = 14695981039346656037ULL;
+  auto mix = [&](uint64_t value) {
+    for(int i= 0; i<8; ++i) {
+      hash ^= value & 0xff;
+      hash *= 1099511628211ULL;
+      value >>= 8;
+    }
+  };
+
+  mix(identity.size());
+  for(unsigned char c : identity) mix(c);
+  mix(previous.has_value());
+  mix(previous.value_or(0));
+  mix(tokens.size());
+  for(int token : tokens) {
+    if( token < 0 )
+      throw std::runtime_error("Negative token id");
+    mix(token);
+  }
+  return hash;
+}
+
+size_t BlockManager::free_block_count() const {
+  return free_blocks_.size() + cached_free_blocks_.size();
+}
+
+size_t BlockManager::total_block_count() const { return blocks_.size(); }
+size_t BlockManager::block_size() const { return block_size_; }
+
+KVBlock& BlockManager::get_block(size_t id) {
+  if (id >= blocks_.size())
+    throw std::runtime_error("Invalid block ID");
+  return blocks_[id];
+}
+
+const KVBlock& BlockManager::get_block(size_t id) const {
+  if (id >= blocks_.size())
+    throw std::runtime_error("Invalid block ID");
+  return blocks_[id];
+}
